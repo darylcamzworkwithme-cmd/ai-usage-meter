@@ -123,7 +123,7 @@ def float_frames(s, scale, verb):
     nf = p.f(R.SERIF_B, 24)
     d.text((tx, 52 * k), num, font=nf, fill=R.CREAM, anchor="ls")
     d.text((tx + d.textlength(num, font=nf) + 6 * k, 51 * k), "session", font=p.f(R.SANS_SB, 10), fill=R.MUTED, anchor="ls")
-    side = "estimated" if s.get("source") == "estimate" else (
+    side = ("open Claude Code" if s.get("api_status") == "login_expired" else "estimated") if s.get("source") == "estimate" else (
         "resets " + s["reset_at"].astimezone(R.TZ).strftime("%I:%M %p").lstrip("0") if s.get("reset_at") else "")
     d.text((right, 51 * k), side, font=p.f(R.SANS_SB, 10), fill=R.MUTED, anchor="rs")
     _bar(d, tx, right, 60 * k, 6 * k, pct, accent)
@@ -237,7 +237,8 @@ def card_frames(s, scale, verb):
         R._clawd(dd, 18 * k, 13 * k, 1.5 * k, i)  # 24x15 Clawd
         _verb(dd, p, 50 * k, 20 * k, verb, accent, i, R.FRAMES, 11, PANEL)
         if s.get("source") == "estimate":
-            dd.text((Rr, 20 * k), "estimated", font=p.f(REGULAR, 9), fill=R.MUTED, anchor="rm")
+            dd.text((Rr, 20 * k), "login expired: open Claude Code" if s.get("api_status") == "login_expired" else "estimated",
+                    font=p.f(REGULAR, 9), fill=R.WARN if s.get("api_status") == "login_expired" else R.MUTED, anchor="rm")
         elif s.get("updated"):
             import datetime as dt
             mins = int((dt.datetime.now(dt.timezone.utc) - s["updated"]).total_seconds() // 60)

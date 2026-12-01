@@ -181,6 +181,12 @@ def meter_snapshot(token_budget):
         est["battery"] = None
     est["week_pct"] = real["week"]["pct"] if real and real["week"] else None
     est["updated"] = real["updated"] if real else None
+    try:
+        from config import USE_USAGE_API
+        from usage_api import status as _api_status
+        est["api_status"] = _api_status() if USE_USAGE_API else "off"
+    except Exception:
+        est["api_status"] = "unknown"
     now = datetime.now(timezone.utc)
     est["limits"] = [
         {"label": l["label"], "pct": min(l["percent"] / 100, 1.0),

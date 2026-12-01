@@ -75,7 +75,7 @@ class App:
             return "Loading…"
         t = f"Session {round(s['pct'] * 100)}%"
         if s.get("source") == "estimate":
-            t += " (estimated)"
+            t += " (login expired: open Claude Code)" if s.get("api_status") == "login_expired" else " (estimated)"
         elif s.get("reset_at"):
             t += " · resets " + s["reset_at"].astimezone(TZ).strftime("%I:%M %p").lstrip("0")
         if s.get("week_pct") is not None:
@@ -105,6 +105,12 @@ class App:
         self.tray.title = self._tooltip()
         self.tray.update_menu()
         self._alerts(s)
+        if s.get("api_status") == "login_expired" and not getattr(self, "_told_login", False):
+            self._told_login = True
+            self.tray.notify("Claude login expired, so the meter shows an estimate. Open Claude Code to refresh it.",
+                             "Claude Meter")
+        elif s.get("api_status") == "ok":
+            self._told_login = False
 
     def _data_loop(self):
         while True:

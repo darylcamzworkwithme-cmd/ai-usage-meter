@@ -166,7 +166,8 @@ def render_frames(s, frames=FRAMES):
     # percentage + reset time
     d.text((cx, 158 * SS), f"{round(pct * 100)}%", font=_font(SERIF_B, 32), fill=CREAM, anchor="mm")
     if s.get("source") == "estimate":
-        d.text((cx, 183 * SS), "estimated", font=_font(SANS_SB, 13), fill=MUTED, anchor="mm")
+        note = "open Claude Code" if s.get("api_status") == "login_expired" else "estimated"
+        d.text((cx, 183 * SS), note, font=_font(SANS_SB, 13), fill=WARN if note != "estimated" else MUTED, anchor="mm")
     elif s.get("reset_at"):
         when = s["reset_at"].astimezone(TZ).strftime("%I:%M %p").lstrip("0")
         d.text((cx, 183 * SS), f"resets {when}", font=_font(SANS_SB, 11), fill=MUTED, anchor="mm")

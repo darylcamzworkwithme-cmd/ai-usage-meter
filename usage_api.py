@@ -43,34 +43,81 @@ def _save_cache(c):
         pass
 
 
+def _token_info():
+    """(access token, expires_at seconds or None). Uses the platform layer when present (macOS Keychain)."""
+    try:
+        from platform_support import claude_access_token  # public/macOS build
+        tok = claude_access_token()
+        exp = None
+        if CREDS.exists():
+            exp = json.loads(CREDS.read_text(encoding="utf-8"))["claudeAiOauth"].get("expiresAt")
+    except ImportError:
+        o = json.loads(CREDS.read_text(encoding="utf-8"))["claudeAiOauth"]
+        tok, exp = o["accessToken"], o.get("expiresAt")
+    return tok, (exp / 1000 if exp else None)
+
+
+def status():
+    """Why real numbers are or aren't available: ok | login_expired | rate_limited | error | unknown."""
+    return _load_cache().get("status", "unknown")
+
+
 def fetch():
-    """Cached, rate-limit-aware wrapper: returns the latest real usage (adds "fetched_at"), or None."""
+    """Cached, rate-limit-aware wrapper: returns the latest real usage (adds "fetched_at"), or None.
+
+    Claude Code's login token lasts a few hours and is renewed only while Claude Code is in use.
+    If it has expired we don't call Anthropic at all (no pointless errors or backoff); the moment
+    Claude Code renews it, the next check succeeds.
+    """
     import time
     c = _load_cache()
     now = time.time()
     good = c.get("data")
     fresh = good and now - c.get("fetched_at", 0) < MIN_INTERVAL
+    try:
+        tok, exp = _token_info()
+    except Exception:
+        tok, exp = None, None
+    if tok is None or (exp is not None and exp <= now):
+        if c.get("status") != "login_expired":
+            c["status"] = "login_expired"
+            _save_cache(c)
+        tok = None
+    elif exp is not None and exp != c.get("token_exp"):
+        # a renewed login: forget any backoff from the old one
+        c["token_exp"] = exp
+        c["retry_after_until"] = 0
     blocked = now < c.get("retry_after_until", 0)
-    if not fresh and not blocked:
+    if tok and not fresh and not blocked:
         try:
-            data = _fetch_live()
+            data = _fetch_live(tok)
             if data:
-                c.update(data=data, fetched_at=now, retry_after_until=0)
+                c.update(data=data, fetched_at=now, retry_after_until=0, status="ok")
                 good = data
         except urllib.error.HTTPError as e:
-            wait = int(e.headers.get("retry-after") or 300) if e.code == 429 else 600
-            c["retry_after_until"] = now + max(wait, 60)
+            if e.code == 429:
+                c["status"] = "rate_limited"
+                c["retry_after_until"] = now + max(int(e.headers.get("retry-after") or 300), 60)
+            elif e.code in (401, 403):
+                c["status"] = "login_expired"
+                c["retry_after_until"] = now + 60
+            else:
+                c["status"] = "error"
+                c["retry_after_until"] = now + 300
         except Exception:
+            c["status"] = "error"
             c["retry_after_until"] = now + 120
+        _save_cache(c)
+    elif fresh and c.get("status") != "ok" and tok:
+        c["status"] = "ok"
         _save_cache(c)
     if good and now - c.get("fetched_at", 0) < STALE_OK:
         return dict(good, fetched_at=c.get("fetched_at"))
     return None
 
 
-def _fetch_live():
+def _fetch_live(tok):
     """One request. Returns {"five_hour": {"used_percentage", "resets_at"}, "seven_day": {...}, "limits": [...]}."""
-    tok = json.loads(CREDS.read_text(encoding="utf-8"))["claudeAiOauth"]["accessToken"]
     req = urllib.request.Request(URL, headers={
         "Authorization": f"Bearer {tok}",
         "Content-Type": "application/json",
