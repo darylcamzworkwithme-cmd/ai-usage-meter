@@ -6,6 +6,7 @@ only to api.anthropic.com (exactly what Claude Code itself does). Nothing is sto
 Approach used by e.g. github.com/jens-duttke/usage-monitor-for-claude.
 """
 import json
+import sys
 import urllib.error
 import urllib.request
 from datetime import datetime, timezone
@@ -16,7 +17,9 @@ CREDS = Path.home() / ".claude" / ".credentials.json"
 CACHE = Path.home() / ".claude" / "rk-usage-api.json"  # last good response + backoff state
 
 MIN_INTERVAL = 300       # ask Anthropic at most every 5 minutes (the endpoint is rate-limited)
-STALE_OK = 6 * 3600      # keep showing the last real numbers for up to 6 h if requests fail
+STALE_OK = 8 * 86400     # keep the last real numbers (shown 'as of <time>') rather than a misleading estimate
+NUDGE_BEFORE = 20 * 60   # when the login has < 20 min left (or expired), ask Claude Code to renew it
+NUDGE_EVERY = 10 * 60    # ...at most every 10 minutes
 
 
 def _when(v):
@@ -57,6 +60,25 @@ def _token_info():
     return tok, (exp / 1000 if exp else None)
 
 
+def _nudge_claude_code():
+    """Ask Claude Code itself to check its login (`claude auth status`).
+
+    No prompt is sent and no usage is consumed; Claude Code manages its own token, so this app never
+    refreshes, rotates or stores tokens itself. Returns True if the command ran.
+    """
+    import shutil
+    import subprocess
+    exe = shutil.which("claude")
+    if not exe:
+        return False
+    try:
+        flags = 0x08000000 if sys.platform.startswith("win") else 0  # CREATE_NO_WINDOW: no console flash
+        subprocess.run([exe, "auth", "status", "--json"], capture_output=True, timeout=60, creationflags=flags)
+        return True
+    except Exception:
+        return False
+
+
 def status():
     """Why real numbers are or aren't available: ok | login_expired | rate_limited | error | unknown."""
     return _load_cache().get("status", "unknown")
@@ -78,6 +100,15 @@ def fetch():
         tok, exp = _token_info()
     except Exception:
         tok, exp = None, None
+    if (tok is None or (exp is not None and exp - now < NUDGE_BEFORE)) and now - c.get("nudged_at", 0) > NUDGE_EVERY:
+        c["nudged_at"] = now
+        if _nudge_claude_code():
+            try:
+                tok, exp = _token_info()
+            except Exception:
+                pass
+        c["nudge_result"] = "renewed" if (exp and exp - now > NUDGE_BEFORE) else "not renewed"
+        _save_cache(c)
     if tok is None or (exp is not None and exp <= now):
         if c.get("status") != "login_expired":
             c["status"] = "login_expired"

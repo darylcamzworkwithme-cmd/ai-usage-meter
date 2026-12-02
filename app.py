@@ -9,6 +9,7 @@
 
 Usage is read once a minute and shared by all three.
 """
+import json
 import sys
 import threading
 import time
@@ -76,6 +77,10 @@ class App:
         t = f"Session {round(s['pct'] * 100)}%"
         if s.get("source") == "estimate":
             t += " (login expired: open Claude Code)" if s.get("api_status") == "login_expired" else " (estimated)"
+        elif s.get("stale") and s.get("updated"):
+            t += " · as of " + s["updated"].astimezone(TZ).strftime("%I:%M %p").lstrip("0")
+            if s.get("api_status") == "login_expired":
+                t += " (open Claude Code to refresh)"
         elif s.get("reset_at"):
             t += " · resets " + s["reset_at"].astimezone(TZ).strftime("%I:%M %p").lstrip("0")
         if s.get("week_pct") is not None:
@@ -158,10 +163,27 @@ class App:
         reset_at = s["reset_at"].strftime("%H:%M") if s.get("reset_at") else None
         week = int(s["week_pct"] * 20) if s.get("week_pct") is not None else None
         batt = s["battery"] // 25 if s.get("battery") is not None else None
-        return (int(s["pct"] * 20), _accent(s), reset_at, week, batt, s.get("source"))
+        asof = s["updated"].strftime("%H:%M") if s.get("stale") and s.get("updated") else None
+        return [int(s["pct"] * 20), str(_accent(s)), reset_at, week, batt, s.get("source"), asof]
+
+    KB_STATE = Path(__file__).with_name("kb_state.json")
+
+    def _load_kb_fp(self):
+        try:
+            return json.loads(self.KB_STATE.read_text(encoding="utf-8")).get("fp")
+        except (OSError, ValueError):
+            return None
+
+    def _save_kb_fp(self, fp):
+        try:
+            self.KB_STATE.write_text(json.dumps({"fp": fp}), encoding="utf-8")
+        except OSError:
+            pass
 
     def _keyboard_loop(self):
-        last_fp, last_push = None, 0.0
+        # The screen keeps its image while unplugged, so remember what's on it: a reconnect with
+        # unchanged numbers just shows it (instant) instead of a ~80 s re-upload.
+        last_fp, last_push = self._load_kb_fp(), 0.0
         self._force_kb = False
         while True:
             try:
@@ -170,17 +192,29 @@ class App:
                     log("keyboard cable", "connected" if connected else "removed")
                     self.kb_connected = connected
                     self.tray.title = self._tooltip()
-                    if connected:
-                        last_fp = None
+                    if connected and self.snap and self._fp(self.snap) == last_fp:
+                        try:
+                            with self.lock:
+                                show(FRAMES, FRAME_DELAY)
+                            log("keyboard: unchanged, showing stored meter")
+                        except Exception as e:
+                            log("keyboard: show failed:", e)
                 s = self.snap
                 if connected and self.kb_sync and s:
                     fp = self._fp(s)
                     due = fp != last_fp and (last_fp is None or time.time() - last_push >= UPDATE_EVERY)
                     if due or self._force_kb:
                         self._force_kb = False
-                        with self.lock:
-                            upload_frames(render_frames(s), delay=FRAME_DELAY, verbose=False)
+                        try:
+                            with self.lock:
+                                upload_frames(render_frames(s), delay=FRAME_DELAY, verbose=False)
+                        except OSError:
+                            log("keyboard: upload interrupted (cable removed?); will retry")
+                            last_fp = None
+                            time.sleep(CABLE_POLL)
+                            continue
                         last_fp, last_push = fp, time.time()
+                        self._save_kb_fp(fp)
                         log(f"keyboard updated: {round(s['pct'] * 100)}%")
             except ScreenError as e:
                 log("keyboard:", e)

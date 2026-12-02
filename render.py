@@ -168,6 +168,9 @@ def render_frames(s, frames=FRAMES):
     if s.get("source") == "estimate":
         note = "open Claude Code" if s.get("api_status") == "login_expired" else "estimated"
         d.text((cx, 183 * SS), note, font=_font(SANS_SB, 13), fill=WARN if note != "estimated" else MUTED, anchor="mm")
+    elif s.get("stale") and s.get("updated"):
+        asof = s["updated"].astimezone(TZ).strftime("%I:%M %p").lstrip("0")
+        d.text((cx, 183 * SS), f"as of {asof}", font=_font(SANS_SB, 12), fill=WARN, anchor="mm")
     elif s.get("reset_at"):
         when = s["reset_at"].astimezone(TZ).strftime("%I:%M %p").lstrip("0")
         d.text((cx, 183 * SS), f"resets {when}", font=_font(SANS_SB, 11), fill=MUTED, anchor="mm")

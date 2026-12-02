@@ -123,9 +123,13 @@ def float_frames(s, scale, verb):
     nf = p.f(R.SERIF_B, 24)
     d.text((tx, 52 * k), num, font=nf, fill=R.CREAM, anchor="ls")
     d.text((tx + d.textlength(num, font=nf) + 6 * k, 51 * k), "session", font=p.f(R.SANS_SB, 10), fill=R.MUTED, anchor="ls")
-    side = ("open Claude Code" if s.get("api_status") == "login_expired" else "estimated") if s.get("source") == "estimate" else (
-        "resets " + s["reset_at"].astimezone(R.TZ).strftime("%I:%M %p").lstrip("0") if s.get("reset_at") else "")
-    d.text((right, 51 * k), side, font=p.f(R.SANS_SB, 10), fill=R.MUTED, anchor="rs")
+    if s.get("source") == "estimate":
+        side = "open Claude Code" if s.get("api_status") == "login_expired" else "estimated"
+    elif s.get("stale") and s.get("updated"):
+        side = "as of " + s["updated"].astimezone(R.TZ).strftime("%I:%M %p").lstrip("0")
+    else:
+        side = "resets " + s["reset_at"].astimezone(R.TZ).strftime("%I:%M %p").lstrip("0") if s.get("reset_at") else ""
+    d.text((right, 51 * k), side, font=p.f(R.SANS_SB, 10), fill=R.WARN if s.get("stale") else R.MUTED, anchor="rs")
     _bar(d, tx, right, 60 * k, 6 * k, pct, accent)
     wk = s.get("week_pct")
     if wk is not None:
@@ -242,8 +246,10 @@ def card_frames(s, scale, verb):
         elif s.get("updated"):
             import datetime as dt
             mins = int((dt.datetime.now(dt.timezone.utc) - s["updated"]).total_seconds() // 60)
-            dd.text((Rr, 20 * k), "just now" if mins < 1 else f"{mins}m ago", font=p.f(REGULAR, 9),
-                    fill=R.MUTED, anchor="rm")
+            ago = "just now" if mins < 1 else f"{mins}m ago" if mins < 120 else f"{mins // 60}h ago"
+            if s.get("stale") and s.get("api_status") == "login_expired":
+                ago = f"{ago} · open Claude Code"
+            dd.text((Rr, 20 * k), ago, font=p.f(REGULAR, 9), fill=R.WARN if s.get("stale") else R.MUTED, anchor="rm")
         out.append(_finish(img, round(W * scale), round(H * scale), round(18 * scale)))
     return out
 

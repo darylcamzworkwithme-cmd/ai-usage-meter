@@ -188,11 +188,16 @@ def meter_snapshot(token_budget):
     except Exception:
         est["api_status"] = "unknown"
     now = datetime.now(timezone.utc)
-    est["limits"] = [
-        {"label": l["label"], "pct": min(l["percent"] / 100, 1.0),
-         "reset_at": datetime.fromtimestamp(l["resets_at"], timezone.utc) if l.get("resets_at") else None}
-        for l in (real or {}).get("limits_raw") or []
-    ]
+    lims = []
+    for l in (real or {}).get("limits_raw") or []:
+        ra = datetime.fromtimestamp(l["resets_at"], timezone.utc) if l.get("resets_at") else None
+        if ra and ra <= now:  # that window has reset since the numbers were fetched
+            lims.append({"label": l["label"], "pct": 0.0, "reset_at": None})
+        else:
+            lims.append({"label": l["label"], "pct": min(l["percent"] / 100, 1.0), "reset_at": ra})
+    est["limits"] = lims
+    # Real numbers that are more than 15 minutes old are shown "as of <time>", never silently.
+    est["stale"] = bool(real and real.get("updated") and (now - real["updated"]).total_seconds() > 15 * 60)
     try:
         est["stats"] = stats(now)
     except Exception:

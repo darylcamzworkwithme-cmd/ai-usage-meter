@@ -19,3 +19,4 @@ frame.png
 .env*
 backup/
 *.exe
+kb_state.json
