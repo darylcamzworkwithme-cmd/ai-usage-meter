@@ -68,6 +68,16 @@ Pick one in `config.py`. The first available source wins.
 
 Today's token counts and the activity graph always come from your local Claude Code logs.
 
+### If the meter says "refreshing..." or "sign in needed"
+
+Claude Code's login has two parts: an access token (about 8 hours) and the sign-in itself (about 30 days).
+
+- **"refreshing..."** is normal after sleep or a restart. The app asks Claude Code to renew its own token (`claude auth status`: no prompt, no usage) and retries automatically. Nothing to do.
+- **"sign in needed"** appears only when Claude Code reports you're signed out, the 30-day login has run out, or renewals keep failing for 45 minutes. Click the widget pill, or right-click the tray icon and choose **Sign in to Claude...**. It runs `claude auth login` and opens your browser; the app never sees your credentials.
+- You get one Windows notification when a sign-in is needed, and a heads-up 3 days before the 30-day login ends.
+- Renewals and sign-ins are logged (no tokens) in `~/.claude/rk-usage-events.log`, which helps if something looks off.
+- Sign-in options (SSO, email) are in `config.py` (`SIGN_IN_ARGS`).
+
 ## Keyboard screens: read this first (RK N99)
 
 - The screen is a separate USB device. It can only be updated **over the USB cable**; Bluetooth and the 2.4 GHz dongle can't carry screen data. On wireless, the screen keeps showing the last meter.

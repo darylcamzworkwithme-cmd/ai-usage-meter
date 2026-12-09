@@ -14,6 +14,7 @@ import sys
 import threading
 import time
 import traceback
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 import hid
@@ -21,14 +22,16 @@ import pystray
 
 from config import ALERT_LEVELS, HOTKEY, TOKEN_BUDGET, UPDATE_EVERY
 from hotkey import listen
-from render import CLAY, FRAME_DELAY, FRAMES, TZ, _accent, render_frames
+from render import CLAY, FRAME_DELAY, FRAMES, TZ, _accent, render_frames, status_note
 from rk_screen import PID, VID, ScreenError, show, upload_frames
 from tray import _clawd_icon, _pct_icon
 from usage import meter_snapshot
+from usage_api import reset_state, sign_in
 from widget import Widget
 
 DATA_EVERY = 60
 CABLE_POLL = 15
+LOGIN_WARN_DAYS = 3  # heads-up this many days before Claude's 30-day login runs out
 
 
 def log(*a):
@@ -43,8 +46,11 @@ class App:
         self.kb_connected = False
         self._alerted = set()
         self._last_reset = None
+        self._told_login = False
+        self._warned_day = None
+        self._signing_in = False
 
-        self.widget = Widget(provider=lambda: self.snap)
+        self.widget = Widget(provider=lambda: self.snap, on_sign_in=self._sign_in)
         self.root = self.widget.root
         self.tray = pystray.Icon("claude-meter", _clawd_icon(0, CLAY), "Claude Meter", menu=self._menu())
 
@@ -66,6 +72,8 @@ class App:
             pystray.MenuItem("Keep keyboard updated", lambda: setattr(self, "kb_sync", not self.kb_sync),
                              checked=lambda item: self.kb_sync),
             pystray.MenuItem("Refresh now", lambda: threading.Thread(target=self._fetch, daemon=True).start()),
+            pystray.MenuItem(lambda item: "Sign in to Claude\u2026  (needed)" if self._needs_login() else "Sign in to Claude\u2026",
+                             lambda: self._sign_in()),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem("Quit", lambda: self.root.after(0, self._quit)),
         )
@@ -75,12 +83,9 @@ class App:
         if not s:
             return "Loading…"
         t = f"Session {round(s['pct'] * 100)}%"
-        if s.get("source") == "estimate":
-            t += " (login expired: open Claude Code)" if s.get("api_status") == "login_expired" else " (estimated)"
-        elif s.get("stale") and s.get("updated"):
-            t += " · as of " + s["updated"].astimezone(TZ).strftime("%I:%M %p").lstrip("0")
-            if s.get("api_status") == "login_expired":
-                t += " (open Claude Code to refresh)"
+        note = status_note(s)
+        if note:
+            t += f" ({note[0]})"
         elif s.get("reset_at"):
             t += " · resets " + s["reset_at"].astimezone(TZ).strftime("%I:%M %p").lstrip("0")
         if s.get("week_pct") is not None:
@@ -110,12 +115,55 @@ class App:
         self.tray.title = self._tooltip()
         self.tray.update_menu()
         self._alerts(s)
-        if s.get("api_status") == "login_expired" and not getattr(self, "_told_login", False):
-            self._told_login = True
-            self.tray.notify("Claude login expired, so the meter shows an estimate. Open Claude Code to refresh it.",
-                             "Claude Meter")
-        elif s.get("api_status") == "ok":
+        self._login_notices(s)
+
+    def _needs_login(self):
+        return bool(self.snap) and self.snap.get("api_status") == "needs_login"
+
+    def _login_notices(self, s):
+        """Notify only for a real sign-in need (never for a routine token renewal), plus a heads-up before the 30-day login ends."""
+        st = s.get("api_status")
+        if st == "needs_login":
+            if not self._told_login:
+                self._told_login = True
+                self.tray.notify("Claude needs you to sign in again. Click the widget, or right-click the tray icon "
+                                 "and choose Sign in to Claude.", "Claude Meter")
+        elif st == "ok":
             self._told_login = False
+        le = s.get("login_expires_at")
+        if le and st in ("ok", "renewing"):
+            days = (le - datetime.now(timezone.utc)).total_seconds() / 86400
+            if 0 < days <= LOGIN_WARN_DAYS and self._warned_day != date.today():
+                self._warned_day = date.today()
+                left = f"{max(1, round(days))} day(s)" if days >= 1 else f"{max(1, int(days * 24))} hour(s)"
+                self.tray.notify(f"Your Claude login runs out in about {left}. Sign in again from the tray menu "
+                                 "to avoid a gap in the meter.", "Claude Meter")
+
+    def _sign_in(self, *_):
+        """Open Claude Code's own browser sign-in, wait for it, then refresh. We never see the credentials."""
+        if self._signing_in:
+            return
+        self._signing_in = True
+
+        def go():
+            try:
+                proc = sign_in()
+                if proc is None:
+                    self.tray.notify("Couldn't find the Claude Code command. Install Claude Code, or run /login inside it.",
+                                     "Claude Meter")
+                    return
+                self.tray.notify("Finish signing in in the browser window that just opened.", "Claude Meter")
+                proc.wait()
+                reset_state()
+                self._fetch()
+                live = (self.snap or {}).get("api_status") == "ok"
+                self.tray.notify("Signed in. The meter is live again." if live else "Sign-in finished. Checking your usage\u2026",
+                                 "Claude Meter")
+            except Exception as e:
+                log("sign-in failed:", e)
+            finally:
+                self._signing_in = False
+        threading.Thread(target=go, daemon=True).start()
 
     def _data_loop(self):
         while True:
@@ -141,13 +189,17 @@ class App:
     def _tray_loop(self):
         step = 0
         while True:
-            s = self.snap
-            color = _accent(s) if s else CLAY
-            phase = step % 16
-            if phase < 8 or not s:
-                self.tray.icon = _clawd_icon(phase % 4, color)
-            elif phase == 8:
-                self.tray.icon = _pct_icon(s["pct"], color)
+            try:
+                s = self.snap
+                color = _accent(s) if s else CLAY
+                phase = step % 16
+                if phase < 8 or not s:
+                    self.tray.icon = _clawd_icon(phase % 4, color)
+                elif phase == 8:
+                    self.tray.icon = _pct_icon(s["pct"], color)
+            except Exception as e:  # a failed icon update must never stop the animation thread
+                log("tray icon update failed:", type(e).__name__, e)
+                time.sleep(2)
             step += 1
             time.sleep(0.25)
 
@@ -164,7 +216,8 @@ class App:
         week = int(s["week_pct"] * 20) if s.get("week_pct") is not None else None
         batt = s["battery"] // 25 if s.get("battery") is not None else None
         asof = s["updated"].strftime("%H:%M") if s.get("stale") and s.get("updated") else None
-        return [int(s["pct"] * 20), str(_accent(s)), reset_at, week, batt, s.get("source"), asof]
+        return [int(s["pct"] * 20), str(_accent(s)), reset_at, week, batt, s.get("source"), asof,
+                s.get("api_status") == "needs_login"]
 
     KB_STATE = Path(__file__).with_name("kb_state.json")
 

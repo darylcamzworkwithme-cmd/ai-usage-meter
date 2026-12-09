@@ -129,6 +129,22 @@ def _battery(d, cx, y, pct):
     d.text((x0 + bw + 2 * SS + gap, y), label, font=f, fill=CREAM, anchor="lm")
 
 
+def status_note(s):
+    """The short line saying how fresh/trustworthy the numbers are: (text, 'warn'|'muted'), or None when all is well."""
+    st = s.get("api_status")
+    if st == "needs_login":
+        return "sign in needed", "warn"
+    if st == "no_cli":
+        return "open Claude Code", "warn"
+    if st == "renewing" and (s.get("source") == "estimate" or s.get("stale")):
+        return "refreshing\u2026", "muted"
+    if s.get("source") == "estimate":
+        return "estimated", "muted"
+    if s.get("stale") and s.get("updated"):
+        return "as of " + s["updated"].astimezone(TZ).strftime("%I:%M %p").lstrip("0"), "warn"
+    return None
+
+
 def render_frames(s, frames=FRAMES):
     W, H = WIDTH * SS, HEIGHT * SS
     cx, cy = W / 2, H / 2
@@ -165,12 +181,9 @@ def render_frames(s, frames=FRAMES):
 
     # percentage + reset time
     d.text((cx, 158 * SS), f"{round(pct * 100)}%", font=_font(SERIF_B, 32), fill=CREAM, anchor="mm")
-    if s.get("source") == "estimate":
-        note = "open Claude Code" if s.get("api_status") == "login_expired" else "estimated"
-        d.text((cx, 183 * SS), note, font=_font(SANS_SB, 13), fill=WARN if note != "estimated" else MUTED, anchor="mm")
-    elif s.get("stale") and s.get("updated"):
-        asof = s["updated"].astimezone(TZ).strftime("%I:%M %p").lstrip("0")
-        d.text((cx, 183 * SS), f"as of {asof}", font=_font(SANS_SB, 12), fill=WARN, anchor="mm")
+    note = status_note(s)
+    if note:
+        d.text((cx, 183 * SS), note[0], font=_font(SANS_SB, 12), fill=WARN if note[1] == "warn" else MUTED, anchor="mm")
     elif s.get("reset_at"):
         when = s["reset_at"].astimezone(TZ).strftime("%I:%M %p").lstrip("0")
         d.text((cx, 183 * SS), f"resets {when}", font=_font(SANS_SB, 11), fill=MUTED, anchor="mm")

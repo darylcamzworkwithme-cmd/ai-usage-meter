@@ -29,3 +29,7 @@ WIDGET_HOTKEY = "ctrl+alt+w"   # show/hide the desktop widget
 
 # Windows notifications when the session crosses these levels, and when it resets.
 ALERT_LEVELS = (0.75, 0.90)
+
+# Options for the meter's "Sign in to Claude" button (runs `claude auth login <these>`, which opens your browser).
+# "--claudeai" = Claude subscription. Use ["--sso"] to force SSO, or ["--claudeai", "--email", "you@example.com"].
+SIGN_IN_ARGS = ["--claudeai"]

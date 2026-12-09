@@ -187,6 +187,15 @@ def meter_snapshot(token_budget):
         est["api_status"] = _api_status() if USE_USAGE_API else "off"
     except Exception:
         est["api_status"] = "unknown"
+    est["login_expires_at"] = None
+    try:
+        from config import USE_USAGE_API as _use_api
+        if _use_api:
+            from usage_api import login_info
+            _le = login_info().get("login_expires_at")
+            est["login_expires_at"] = datetime.fromtimestamp(_le, timezone.utc) if _le else None
+    except Exception:
+        pass
     now = datetime.now(timezone.utc)
     lims = []
     for l in (real or {}).get("limits_raw") or []:

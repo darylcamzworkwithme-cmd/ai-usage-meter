@@ -80,6 +80,13 @@ class Pen:
         return ImageFont.truetype(path, max(1, int(size * self.k)))
 
 
+def _login_verb(s, verb, accent):
+    """When a real sign-in is needed, the thinking line says so (amber) instead of a random word."""
+    if s.get("api_status") == "needs_login":
+        return "Sign in needed", R.WARN
+    return verb, accent
+
+
 def _verb(d, p, x, y, verb, accent, i, frames, size, bg):
     k = p.k
     glyph = R.SPIN_SEQ[i % len(R.SPIN_SEQ)]
@@ -123,13 +130,12 @@ def float_frames(s, scale, verb):
     nf = p.f(R.SERIF_B, 24)
     d.text((tx, 52 * k), num, font=nf, fill=R.CREAM, anchor="ls")
     d.text((tx + d.textlength(num, font=nf) + 6 * k, 51 * k), "session", font=p.f(R.SANS_SB, 10), fill=R.MUTED, anchor="ls")
-    if s.get("source") == "estimate":
-        side = "open Claude Code" if s.get("api_status") == "login_expired" else "estimated"
-    elif s.get("stale") and s.get("updated"):
-        side = "as of " + s["updated"].astimezone(R.TZ).strftime("%I:%M %p").lstrip("0")
+    note = R.status_note(s)
+    if note:
+        side = note[0] + (" \u203a" if note[0] == "sign in needed" else "")
     else:
         side = "resets " + s["reset_at"].astimezone(R.TZ).strftime("%I:%M %p").lstrip("0") if s.get("reset_at") else ""
-    d.text((right, 51 * k), side, font=p.f(R.SANS_SB, 10), fill=R.WARN if s.get("stale") else R.MUTED, anchor="rs")
+    d.text((right, 51 * k), side, font=p.f(R.SANS_SB, 10), fill=R.WARN if (note and note[1] == "warn") else R.MUTED, anchor="rs")
     _bar(d, tx, right, 60 * k, 6 * k, pct, accent)
     wk = s.get("week_pct")
     if wk is not None:
@@ -142,7 +148,7 @@ def float_frames(s, scale, verb):
         img = base.copy()
         dd = ImageDraw.Draw(img)
         R._clawd(dd, 14 * k, 24 * k, 4 * k, i)
-        _verb(dd, p, tx - 2 * k, 22 * k, verb, accent, i, R.FRAMES, 12, PANEL)
+        _verb(dd, p, tx - 2 * k, 22 * k, *_login_verb(s, verb, accent), i, R.FRAMES, 12, PANEL)
         out.append(_finish(img, round(W * scale), round(H * scale), round(22 * scale)))
     return out
 
@@ -164,7 +170,7 @@ def dock_frames(s, scale, verb):
         img = base.copy()
         dd = ImageDraw.Draw(img)
         R._clawd(dd, 12 * k, 8 * k, 2 * k, i)  # 32x20 Clawd
-        _verb(dd, p, tx - 1 * k, 13 * k, verb, accent, i, R.FRAMES, 10, PANEL)
+        _verb(dd, p, tx - 1 * k, 13 * k, *_login_verb(s, verb, accent), i, R.FRAMES, 10, PANEL)
         out.append(_finish(img, round(W * scale), round(H * scale), round(H / 2 * scale)))
     return out
 
@@ -239,27 +245,27 @@ def card_frames(s, scale, verb):
         img = base.copy()
         dd = ImageDraw.Draw(img)
         R._clawd(dd, 18 * k, 13 * k, 1.5 * k, i)  # 24x15 Clawd
-        _verb(dd, p, 50 * k, 20 * k, verb, accent, i, R.FRAMES, 11, PANEL)
-        if s.get("source") == "estimate":
-            dd.text((Rr, 20 * k), "login expired: open Claude Code" if s.get("api_status") == "login_expired" else "estimated",
-                    font=p.f(REGULAR, 9), fill=R.WARN if s.get("api_status") == "login_expired" else R.MUTED, anchor="rm")
+        _verb(dd, p, 50 * k, 20 * k, *_login_verb(s, verb, accent), i, R.FRAMES, 11, PANEL)
+        note = R.status_note(s)
+        if note:
+            dd.text((Rr, 20 * k), note[0] + (" \u203a" if note[0] == "sign in needed" else ""), font=p.f(REGULAR, 9),
+                    fill=R.WARN if note[1] == "warn" else R.MUTED, anchor="rm")
         elif s.get("updated"):
             import datetime as dt
             mins = int((dt.datetime.now(dt.timezone.utc) - s["updated"]).total_seconds() // 60)
             ago = "just now" if mins < 1 else f"{mins}m ago" if mins < 120 else f"{mins // 60}h ago"
-            if s.get("stale") and s.get("api_status") == "login_expired":
-                ago = f"{ago} · open Claude Code"
-            dd.text((Rr, 20 * k), ago, font=p.f(REGULAR, 9), fill=R.WARN if s.get("stale") else R.MUTED, anchor="rm")
+            dd.text((Rr, 20 * k), ago, font=p.f(REGULAR, 9), fill=R.MUTED, anchor="rm")
         out.append(_finish(img, round(W * scale), round(H * scale), round(18 * scale)))
     return out
 
 
 # ---------- window ----------
 class Widget:
-    def __init__(self, provider=None, root=None):
+    def __init__(self, provider=None, root=None, on_sign_in=None):
         """provider: callable returning the latest snapshot (shared by app.py); None = read it ourselves."""
         _dpi_aware()
         self.provider = provider
+        self.on_sign_in = on_sign_in   # app.py supplies this; standalone falls back to usage_api.sign_in
         self.root = root or tk.Tk()
         self.scale = self.root.winfo_fpixels("1i") / 96
         self.root.overrideredirect(True)
@@ -281,6 +287,7 @@ class Widget:
         self.menu.add_command(label="", command=self._switch_mode)
         self.menu.add_command(label="Show on keyboard", command=self._show_on_keyboard)
         self.menu.add_command(label="Refresh now", command=self._refresh_once)
+        self.menu.add_command(label="Sign in to Claude\u2026", command=self._sign_in)
         self.menu.add_separator()
         self.menu.add_command(label="Hide (Ctrl+Alt+W)", command=self._toggle)
         self.menu.add_command(label="Close", command=self.close)
@@ -367,6 +374,9 @@ class Widget:
     def _drop(self, e):
         px, py = getattr(self, "_press", (e.x_root, e.y_root))
         if abs(e.x_root - px) < 4 and abs(e.y_root - py) < 4:  # a click, not a drag
+            if self.card is None and (self.snap or {}).get("api_status") == "needs_login":
+                self._sign_in()  # the pill says "sign in needed": one click starts it
+                return
             self._toggle_card()
             return
         if self.card is not None:
@@ -386,6 +396,31 @@ class Widget:
             pass
 
     # ---------- expanded card ----------
+    def _sign_in(self):
+        """Start Claude Code's browser sign-in (we never see the credentials), then refresh the numbers."""
+        if self.on_sign_in:
+            self.on_sign_in()
+            return
+
+        def go():
+            try:
+                from usage_api import reset_state, sign_in
+                proc = sign_in()
+                if proc is not None:
+                    proc.wait()
+                    reset_state()
+                    self._refresh_once()
+            except Exception as e:
+                print("sign-in failed:", e, flush=True)
+        threading.Thread(target=go, daemon=True).start()
+
+    def _card_click(self):
+        if (self.snap or {}).get("api_status") == "needs_login":
+            self._toggle_card()
+            self._sign_in()
+        else:
+            self._toggle_card()
+
     def _toggle_card(self):
         if self.card is not None:
             self.card.destroy()
@@ -401,7 +436,7 @@ class Widget:
         self.card.geometry("+-10000+-10000")
         self.card_label = tk.Label(self.card, bg=KEY_HEX, bd=0)
         self.card_label.pack()
-        self.card_label.bind("<Button-1>", lambda e: self._toggle_card())
+        self.card_label.bind("<Button-1>", lambda e: self._card_click())
         self.card_label.bind("<Button-3>", self._popup)
         self._rebuild_card()
 
