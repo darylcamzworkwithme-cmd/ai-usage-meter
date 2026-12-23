@@ -1,15 +1,15 @@
-# Build it with Claude Code: copy-paste prompts
+# Build it with Claude Code or Codex: copy-paste prompts
 
-This project was built with [Claude Code](https://claude.com/claude-code). The prompts below let you install it, customize it, or adapt it to your own hardware the same way. Open Claude Code in an empty folder (or in your clone of this repo) and paste one.
+This project was built with [Claude Code](https://claude.com/claude-code). The prompts below let you install it, customize it, or adapt it to your own hardware the same way. They are plain instructions, so another coding agent such as OpenAI Codex should be able to follow them too (not tested yet). Open your tool in an empty folder (or in your clone of this repo) and paste one.
 
-> Running these prompts uses **your own** Claude Code usage, like any other conversation.
+> Running these prompts uses **your own** Claude Code or Codex usage, like any other conversation.
 
 ---
 
 ## 1. Install and run it
 
 ```text
-Clone https://github.com/darylcamzworkwithme-cmd/claude-usage-meter into this folder,
+Clone https://github.com/darylcamzworkwithme-cmd/ai-usage-meter into this folder,
 install its requirements, and start app.py. Read README.md and SECURITY.md first and
 tell me where each number comes from before starting it. Then explain how to dock or float the widget and how to add it
 to Windows startup.
@@ -18,28 +18,29 @@ to Windows startup.
 ## 2. Customize the look
 
 ```text
-In this claude-usage-meter repo, change the desktop widget design: <describe it, e.g.
+In this ai-usage-meter repo, change the desktop widget design: <describe it, e.g.
 "lighter theme", "bigger percentage", "show the weekly limit in the pill">. Keep it
 minimal and readable at taskbar size. Render a preview image with
 `python widget.py --preview` and show it to me before restarting the app.
 ```
 
 ```text
-Change the thinking words in render.py's VERBS list to <your words>, and make the
+Change the thinking words in themes.py ("verbs") to <your words> for <Claude or OpenAI>, and make the
 spinner/ring color <color>. Preview the keyboard screen with `python render.py` first.
 ```
 
 ## 3. Use real usage numbers
 
 ```text
-Explain the three usage sources in this repo (usage API, status line, local estimate)
-and help me set up the Claude Code status line one (statusline.py) in my
+Explain where this repo gets its Claude and OpenAI numbers (README.md, "Where the
+numbers come from") and check that each one works on this computer. If Claude's
+/usage command isn't available, help me set up the Claude Code status line one (statusline.py) in my
 ~/.claude/settings.json. Back up settings.json before editing it.
 ```
 
 ## 4. Adapt it to a different keyboard or screen (advanced)
 
-Reverse-engineering hardware can brick it if you're careless. This prompt tells Claude Code to work read-only first.
+Reverse-engineering hardware can brick it if you're careless. This prompt tells the AI to work read-only first.
 
 ```text
 I have a <brand/model> keyboard with a built-in screen, connected to this Windows PC.
@@ -60,7 +61,7 @@ Then add support in a new module next to rk_screen.py and document it like PROTO
 ## 5. Troubleshoot
 
 ```text
-The claude-usage-meter app isn't working: <describe what you see>. Read app.log and
+The ai-usage-meter app isn't working: <describe what you see>. Read app.log and
 the relevant module, find the cause, and fix it. Don't change config.py defaults
 without asking me.
 ```
@@ -69,6 +70,6 @@ without asking me.
 
 ### Tips
 
-- Ask Claude Code to **show a preview before changing what's on screen**. It can read the PNGs it renders.
+- Ask the AI to **show a preview before changing what's on screen**. It can read the PNGs it renders.
 - For hardware, insist on **read-only first** and **backups before writes**, as in prompt 4.
 - Built something cool? Open a pull request. See SECURITY.md for what reviewers look for.

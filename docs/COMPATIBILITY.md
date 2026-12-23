@@ -30,7 +30,7 @@ All RK screen uploads need **wired (USB) mode**. RK's own software doesn't uploa
 
 1. Run `tools/detect.py` and note your keyboard's PID.
 2. Open RK's web driver (drive.rkgaming.com), paste `tools/hidlog.js` into the browser console, upload a small GIF, and save the log. This records the exact packets.
-3. Or follow prompt 4 in [PROMPTS.md](PROMPTS.md) to have Claude Code work it out safely: read-only first, backups before writes.
+3. Or follow prompt 4 in [PROMPTS.md](PROMPTS.md) to have Claude Code or Codex work it out safely: read-only first, backups before writes.
 4. Add a module next to `rk_screen.py` and open a pull request with your findings.
 
 ## Brands at a glance

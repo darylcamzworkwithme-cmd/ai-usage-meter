@@ -1,10 +1,10 @@
-# Claude Usage Meter
+# AI Usage Meter (Claude + OpenAI Codex)
 
 A tiny, animated usage meter for **Claude Code** and **OpenAI Codex** on Windows. It shows your 5-hour and weekly limits at a glance on your **desktop**, in your **taskbar tray**, and on the built-in **screen of compatible keyboards**. One switch flips everything between the two AIs: numbers, colours and mascot.
 
 - **Uses what you have:** with only Claude Code or only Codex installed, it shows that one and hides the switch.
 - **Works for everyone:** the desktop widget and tray icon need no special hardware.
-- **macOS:** an experimental, untested menu bar version is on the [`macos-experimental`](https://github.com/darylcamzworkwithme-cmd/claude-usage-meter/tree/macos-experimental) branch (see its `docs/MACOS.md`). Mac testers wanted.
+- **macOS:** an experimental, untested, Claude-only menu bar version is on the [`macos-experimental`](https://github.com/darylcamzworkwithme-cmd/ai-usage-meter/tree/macos-experimental) branch (see its `docs/MACOS.md`). Mac testers wanted.
 - **Keyboard screens:** RK N99 supported today, with more keyboards and brands on the roadmap (see [Keyboard compatibility](#keyboard-compatibility)).
 
 > **Unofficial.** Not affiliated with, endorsed by, or supported by Anthropic, OpenAI or Royal Kludge. "Claude" and the Claude pixel mascot are Anthropic's; "OpenAI", "Codex" and the Codex mascot are OpenAI's; "Royal Kludge"/"RK" are Royal Kludge's. Used here for identification only.
@@ -38,7 +38,7 @@ The desktop widget and tray icon work on any Windows PC. Keyboard-screen support
 
 Only the RK N99 has been tested; everything else is untested, so use it at your own risk. Details, IDs, screen sizes and sources: **[docs/COMPATIBILITY.md](docs/COMPATIBILITY.md)**. To check what you have, run `python tools/detect.py` (read-only). Want to add your keyboard? See [docs/PROMPTS.md](docs/PROMPTS.md) (prompt 4) and open a pull request.
 
-## Build or customize it with Claude Code
+## Build or customize it with an AI coding tool
 
 The whole project was made with Claude Code. [docs/PROMPTS.md](docs/PROMPTS.md) has copy-paste prompts to install it, restyle it, wire up real usage numbers, or adapt it to your own keyboard's screen safely.
 
@@ -51,14 +51,14 @@ The whole project was made with Claude Code. [docs/PROMPTS.md](docs/PROMPTS.md) 
 ## Install
 
 ```powershell
-git clone https://github.com/darylcamzworkwithme-cmd/claude-usage-meter.git
-cd claude-usage-meter
+git clone https://github.com/darylcamzworkwithme-cmd/ai-usage-meter.git
+cd ai-usage-meter
 pip install -r requirements.txt
 pythonw app.py
 ```
 
 To start it at login, press `Win+R`, type `shell:startup`, and add a shortcut to:
-`"<path-to>\pythonw.exe" "<path-to>\claude-usage-meter\app.py"`
+`"<path-to>\pythonw.exe" "<path-to>\ai-usage-meter\app.py"`
 
 ## Where the numbers come from
 

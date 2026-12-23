@@ -6,7 +6,7 @@ The documented `rate_limits` field carries the real numbers from your plan:
 We save those to ~/.claude/rk-usage.json; usage.py reads it.
 
 Setup (~/.claude/settings.json):
-  "statusLine": {"type": "command", "command": "python /path/to/claude-usage-meter/statusline.py"}
+  "statusLine": {"type": "command", "command": "python /path/to/ai-usage-meter/statusline.py"}
 """
 import json
 import sys
