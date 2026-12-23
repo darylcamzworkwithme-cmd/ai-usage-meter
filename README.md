@@ -11,9 +11,15 @@ A tiny, animated usage meter for **Claude Code** and **OpenAI Codex** on Windows
 >
 > ⚠️ **Use at your own risk.** The keyboard feature writes to your keyboard screen's memory using a reverse-engineered protocol. The authors aren't liable for any damage to your keyboard, computer, data or accounts. Read the full **[Disclaimer](DISCLAIMER.md)** before using it.
 
-| Desktop widget (docked, floating, expanded card) | Keyboard knob screen | Tray icon |
-|---|---|---|
-| ![widget](docs/images/desktop-widget.png) | ![keyboard](docs/images/keyboard-screen.png) | ![tray](docs/images/tray-icon.png) |
+**Desktop widget** (docked, floating and expanded card), with Claude or OpenAI selected:
+
+![Desktop widget showing Claude on the left and OpenAI on the right](docs/images/desktop-widget.png)
+
+| Keyboard knob screen | Tray icon |
+|---|---|
+| ![Keyboard knob screen for Claude and OpenAI](docs/images/keyboard-screen.png) | ![Tray icon for Claude and OpenAI](docs/images/tray-icon.png) |
+
+*Example numbers. The blue robot is this project's own stand-in for OpenAI; with the Codex app installed, the meter shows Codex's own mascot instead.*
 
 ## Features
 
@@ -107,7 +113,7 @@ Add a module to `providers/` with `ID`, `NAME`, `available()` and `snapshot()`, 
 | `evolve.py` | The mascot animation when you switch AI |
 | `codex_app.py` | Finds your installed Codex app and loads its mascot from there (nothing is copied or bundled) |
 | `usage.py` / `statusline.py` | Local Claude Code logs and the status line source |
-| `tests/` | `python -m unittest discover tests`; `preview.py` draws every screen into one picture |
+| `tests/` | `python -m unittest discover tests`; `preview.py` draws every screen into one picture; `readme_images.py` redraws the pictures above |
 | `battery.py` | Keyboard battery over Bluetooth LE (read-only) |
 | `tools/hidlog.js` | Optional WebHID logger for studying other RK keyboards |
 
