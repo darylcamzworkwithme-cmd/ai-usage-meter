@@ -18,7 +18,7 @@ import hid
 
 from config import HOTKEY, TOKEN_BUDGET, UPDATE_EVERY
 from hotkey import listen
-from render import FRAME_DELAY, FRAMES, render_frames
+from render import KB_DELAY, KB_FRAMES, render_frames
 from rk_screen import PID, VID, ScreenError, show, upload_frames
 from usage import meter_snapshot as snapshot
 
@@ -39,7 +39,7 @@ def fingerprint(s):
 
 
 def push(s):
-    upload_frames(render_frames(s), delay=FRAME_DELAY, verbose=False)
+    upload_frames(render_frames(s), delay=KB_DELAY, verbose=False)
     print(time.strftime("%H:%M:%S"), f"uploaded {round(s['pct'] * 100)}%", flush=True)
 
 
@@ -51,7 +51,7 @@ def main():
         return
     def on_hotkey():
         try:
-            show(FRAMES, FRAME_DELAY)
+            show(KB_FRAMES, KB_DELAY)
         except Exception as e:  # cable out, screen busy uploading, etc.
             print(time.strftime("%H:%M:%S"), "show failed:", e, flush=True)
 

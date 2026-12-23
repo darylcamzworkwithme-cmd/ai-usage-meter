@@ -206,6 +206,32 @@ class TrayMenu(unittest.TestCase):
         self.assertEqual([c.args[0] for c in a._switch.call_args_list], ["claude", "openai"])
 
 
+class KeyboardUpload(unittest.TestCase):
+    def upload(self, cancel):
+        import rk_screen
+        from PIL import Image
+        dev = mock.Mock()
+        dev.read_id.return_value = rk_screen.EXPECTED_ID
+        with mock.patch.object(rk_screen, "N99Screen", return_value=dev), mock.patch.object(rk_screen.time, "sleep"):
+            try:
+                rk_screen.upload_frames([Image.new("RGB", (240, 240))] * 4, verbose=False, cancel=cancel)
+            except rk_screen.Cancelled:
+                pass
+        return dev
+
+    def test_switching_stops_an_outdated_upload_without_showing_it(self):
+        answers = iter([False, False, True])
+        dev = self.upload(lambda: next(answers))
+        self.assertEqual(dev.write_frame.call_count, 2)
+        self.assertNotIn(0, [c.kwargs.get("flag") for c in dev.set_gif_param.call_args_list])   # never committed
+        self.assertTrue(dev.close.called)
+
+    def test_full_upload_is_committed(self):
+        dev = self.upload(lambda: False)
+        self.assertEqual(dev.write_frame.call_count, 4)
+        self.assertEqual(dev.set_gif_param.call_args.kwargs["flag"], 0)
+
+
 class Common(unittest.TestCase):
     def test_clamps(self):
         s = common.build("x", "X", [{"label": "a", "kind": "session", "percent": 130, "resets_at": None}], time.time())

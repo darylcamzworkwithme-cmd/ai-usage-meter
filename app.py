@@ -26,14 +26,14 @@ from battery import battery_percent
 from config import ALERT_LEVELS, HOTKEY, SWITCH_HOTKEY, UPDATE_EVERY
 from hotkey import listen
 from providers import claude
-from render import FRAME_DELAY, FRAMES, TZ, _accent, render_frames, status_note
-from rk_screen import PID, VID, ScreenError, show, upload_frames
+from render import FRAMES, KB_DELAY, KB_FRAMES, TZ, _accent, render_frames, status_note
+from rk_screen import Cancelled, PID, VID, ScreenError, show, upload_frames
 from tray import _mascot_icon, _pct_icon
 from widget import Widget
 
 DATA_EVERY = 60
 CABLE_POLL = 15
-SWITCH_SETTLE = 4    # after a switch, wait this long before the ~80 s keyboard upload, in case you flip back
+SWITCH_SETTLE = 1.5  # after a switch, wait this long before the keyboard upload, in case you flip back
 TITLE = "AI Meter"
 LOGIN_WARN_DAYS = 3  # heads-up this many days before Claude's 30-day login runs out
 
@@ -81,12 +81,13 @@ class App:
     def _switch(self, pid=None):
         """Show another AI everywhere (pid=None: the next one)."""
         ids = [p.ID for p in self.providers]
+        by_key = pid is None
         pid = pid or ids[(ids.index(self.active) + 1) % len(ids)]
         if pid == self.active or pid not in ids:
             return
         self.widget.state["provider"] = pid
         self.switched_at = time.time()
-        log("switched to", pid)
+        log("switched to", pid, "(shortcut)" if by_key else "(click)")
         self.root.after(0, self._after_switch)
 
     def _after_switch(self):
@@ -268,14 +269,14 @@ class App:
 
     @staticmethod
     def _fp(s):
-        # Only meaningful changes re-upload (each upload shows the keyboard's loading screen ~80 s):
+        # Only meaningful changes re-upload (each upload shows the keyboard's loading screen):
         # usage in 5% steps, color state, reset time, weekly in 5% steps, battery in 25% steps, data source.
         reset_at = s["reset_at"].strftime("%H:%M") if s.get("reset_at") else None
         week = int(s["week_pct"] * 20) if s.get("week_pct") is not None else None
         batt = s["battery"] // 25 if s.get("battery") is not None else None
         asof = s["updated"].strftime("%d %H:%M") if s.get("stale") and s.get("updated") else None
         return [s["provider"], int(s["pct"] * 20), str(_accent(s)), reset_at, week, batt, s.get("source"), asof,
-                s.get("api_status") == "needs_login"]
+                s.get("api_status") == "needs_login", KB_FRAMES]
 
     KB_STATE = Path(__file__).with_name("kb_state.json")
 
@@ -293,7 +294,7 @@ class App:
 
     def _keyboard_loop(self):
         # The screen keeps its image while unplugged, so remember what's on it: a reconnect with
-        # unchanged numbers just shows it (instant) instead of a ~80 s re-upload.
+        # unchanged numbers just shows it (instant) instead of a re-upload.
         last_fp, last_push = self._load_kb_fp(), 0.0
         while True:
             try:
@@ -305,7 +306,7 @@ class App:
                     if connected and self.snap and self._fp(self.snap) == last_fp:
                         try:
                             with self.lock:
-                                show(FRAMES, FRAME_DELAY)
+                                show(KB_FRAMES, KB_DELAY)
                             log("keyboard: unchanged, showing stored meter")
                         except Exception as e:
                             log("keyboard: show failed:", e)
@@ -319,20 +320,22 @@ class App:
                     if due or self._force_kb:
                         self._force_kb = False
                         log(f"keyboard: sending {s['name']}")
-                        if other_ai and self.switched_at:   # the desktop flips at once, the keyboard can't: say so
-                            self.tray.notify(f"Sending {s['name']} to your keyboard. It shows \"loading\" for about "
-                                             "90 seconds, then changes.", TITLE)
+                        last_fp = None                      # until it finishes, the screen holds nothing usable
+                        self._save_kb_fp(None)
+                        started = time.time()
                         try:
                             with self.lock:
-                                upload_frames(render_frames(s), delay=FRAME_DELAY, verbose=False)
+                                upload_frames(render_frames(s), delay=KB_DELAY, verbose=False,
+                                              cancel=lambda: self.active != s["provider"])
                         except OSError:
                             log("keyboard: upload interrupted (cable removed?); will retry")
-                            last_fp = None
                             time.sleep(CABLE_POLL)
                             continue
                         last_fp, last_push = fp, time.time()
                         self._save_kb_fp(fp)
-                        log(f"keyboard updated: {s['name']} {round(s['pct'] * 100)}%")
+                        log(f"keyboard updated: {s['name']} {round(s['pct'] * 100)}% ({time.time() - started:.0f} s)")
+            except Cancelled:
+                log("keyboard: you switched, starting over")
             except ScreenError as e:
                 log("keyboard:", e)
             except Exception:
@@ -353,7 +356,7 @@ class App:
                 return
             try:
                 with self.lock:
-                    show(FRAMES, FRAME_DELAY)
+                    show(KB_FRAMES, KB_DELAY)
             except Exception as e:
                 log("show failed:", e)
         threading.Thread(target=go, daemon=True).start()

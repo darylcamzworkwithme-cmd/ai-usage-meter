@@ -584,7 +584,7 @@ class Widget:
         def go():
             try:
                 from rk_screen import show
-                show(R.FRAMES, R.FRAME_DELAY)
+                show(R.KB_FRAMES, R.KB_DELAY)
             except Exception as e:
                 print("keyboard show failed:", e, flush=True)
         threading.Thread(target=go, daemon=True).start()

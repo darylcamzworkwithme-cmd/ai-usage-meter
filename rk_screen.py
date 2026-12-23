@@ -22,6 +22,10 @@ class ScreenError(RuntimeError):
     pass
 
 
+class Cancelled(Exception):
+    """The upload was stopped on purpose; the screen needs a new one."""
+
+
 class N99Screen:
     def __init__(self, verbose=True):
         devs = hid.enumerate(VID, PID)
@@ -107,8 +111,11 @@ def upload_image(img, delay=100, verbose=True):
     upload_frames([img], delay=delay, verbose=verbose)
 
 
-def upload_frames(frames, delay=100, verbose=True):
-    """Upload up to 35 240x240 PIL images as an animated GIF (delay in ms per frame)."""
+def upload_frames(frames, delay=100, verbose=True, cancel=None):
+    """Upload up to 35 240x240 PIL images as an animated GIF (delay in ms per frame).
+
+    cancel: optional function checked between frames; when it returns True, raises Cancelled.
+    """
     from render import to_rgb565
 
     frames = [f.convert("RGB").resize((240, 240)) for f in frames][:35]
@@ -122,6 +129,8 @@ def upload_frames(frames, delay=100, verbose=True):
             raise ScreenError("no ack to SetGIFParam; nothing was written")
         time.sleep(0.12)
         for n, img in enumerate(frames):
+            if cancel and cancel():
+                raise Cancelled
             prog = None
             if verbose:
                 prog = lambda a, b, n=n: print(f"\r  frame {n + 1}/{len(frames)}  {a}/{b} pages", end="", flush=True)
@@ -152,8 +161,8 @@ if __name__ == "__main__":
     from PIL import Image
 
     if len(sys.argv) > 1 and sys.argv[1] == "show":
-        from render import FRAMES, FRAME_DELAY
-        print("shown" if show(FRAMES, FRAME_DELAY, verbose=True) else "no ack")
+        from render import KB_DELAY, KB_FRAMES
+        print("shown" if show(KB_FRAMES, KB_DELAY, verbose=True) else "no ack")
     elif len(sys.argv) > 1 and sys.argv[1] == "id":
         s = N99Screen(); print("screen id:", s.read_id().hex(" ")); s.close()
     elif len(sys.argv) > 2 and sys.argv[1] == "upload":

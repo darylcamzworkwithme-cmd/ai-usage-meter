@@ -35,6 +35,10 @@ SYMBOLS = F + "seguisym.ttf"
 
 FRAMES = 20                            # multiple of 10 (spinner steps) and 4 (mascot poses)
 FRAME_DELAY = 120                      # ms -> 2.4 s loop
+# The keyboard gets a shorter loop: upload time (and flash wear) grows with every frame, ~4 s each on the N99.
+KB_STEPS = (2, 7, 11, 15)              # spinner/shimmer steps to send; the mascot does its 4-pose walk
+KB_FRAMES = len(KB_STEPS)
+KB_DELAY = 280
 
 def _font(path, size):
     return ImageFont.truetype(path, int(size * SS))
@@ -140,7 +144,8 @@ def status_note(s):
     return None
 
 
-def render_frames(s, frames=FRAMES):
+def render_frames(s, steps=KB_STEPS):
+    """The round keyboard picture at each of the given animation steps."""
     W, H = WIDTH * SS, HEIGHT * SS
     cx, cy = W / 2, H / 2
     accent = _accent(s)
@@ -194,17 +199,17 @@ def render_frames(s, frames=FRAMES):
     import random
     verb = s.get("verb") or random.choice(theme(s)["verbs"])
     out = []
-    for i in range(frames):
+    for n, i in enumerate(steps):
         img = base.copy()
         dd = ImageDraw.Draw(img)
-        draw_mascot(img, s, ox, oy, u, i)
-        _thinking(dd, cx, 125 * SS, verb, accent, i, frames, theme(s)["spinner"])
+        draw_mascot(img, s, ox, oy, u, n)
+        _thinking(dd, cx, 125 * SS, verb, accent, i, FRAMES, theme(s)["spinner"])
         out.append(img.resize((WIDTH, HEIGHT), Image.LANCZOS))
     return out
 
 
 def render(s):
-    return render_frames(s, 1)[0]
+    return render_frames(s, (0,))[0]
 
 
 def to_rgb565(img, big_endian=True):

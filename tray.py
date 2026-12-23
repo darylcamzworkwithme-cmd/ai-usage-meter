@@ -16,7 +16,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 from config import TOKEN_BUDGET
 from themes import theme
-from render import CREAM, FRAMES, FRAME_DELAY, TZ, TRACK, _accent, sprites
+from render import CREAM, KB_DELAY, KB_FRAMES, TZ, TRACK, _accent, sprites
 from usage import meter_snapshot
 
 ICON = 64            # drawn at 64px; Windows scales it down to the tray size
@@ -99,7 +99,7 @@ class Tray:
         def go():
             try:
                 from rk_screen import show
-                show(FRAMES, FRAME_DELAY)
+                show(KB_FRAMES, KB_DELAY)
             except Exception:
                 self.icon.notify("Plug in the keyboard's USB cable to show the meter on it.", "Claude meter")
         threading.Thread(target=go, daemon=True).start()

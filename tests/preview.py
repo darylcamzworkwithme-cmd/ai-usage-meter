@@ -34,14 +34,14 @@ for s, f in ((C, 6), (O, 13)):
     dk, cd = widget.dock_frames(s, 1.5, render.theme(s)["verbs"][0]), widget.card_frames(s, 1.5, render.theme(s)["verbs"][0])
     print(s["name"], f"float {b - a:.2f}s, dock+card {time.time() - b:.2f}s")
     kb = render.render_frames(s)
-    sheet.paste(kb[f], (10, y), mask)
+    sheet.paste(kb[0], (10, y), mask)
     sheet.paste(fl[f], (270, y))
     sheet.paste(dk[f], (270, y + 160))
     sheet.paste(cd[f], (800, y))
     for n in range(4):
         ic = tray._mascot_icon(s, n * 5)
         sheet.paste(ic, (20 + n * 70, y + 260), ic)
-    for n in range(0, 20, 2):
-        sheet.paste(kb[n].crop((55, 35, 185, 140)).resize((87, 70)), (10 + (n // 2 % 8) * 92, y + 340 + n // 16 * 74))
+    for n in range(len(kb)):
+        sheet.paste(kb[n].crop((55, 35, 185, 140)).resize((87, 70)), (10 + n * 92, y + 340))
     y += 565
 sheet.save(sys.argv[1] if len(sys.argv) > 1 else "preview.png")
