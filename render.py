@@ -1,14 +1,15 @@
-"""Minimal Claude usage meter for the RK N99's round 240x240 screen.
+"""Draws the round 240x240 keyboard meter (RK N99) for whichever AI is selected, plus helpers the widget shares.
 
-  - Clawd (Claude's pixel mascot) in the middle, jittering: leg shuffle, bob, arm wiggle, blink.
-  - A thin usage ring hugging the circular edge (fills clockwise from the top).
-  - One big percentage, one small reset time. Nothing else.
+  - The AI's pixel mascot, a thinking line, one big percentage and one small reset time.
+  - Outer ring: the 5-hour session. Thin inner ring: the weekly limit.
 Everything stays inside the visible circle; pure black background for contrast on the LCD.
 """
 import math
 from PIL import Image, ImageDraw, ImageFont
 
-from datetime import timedelta, timezone
+from themes import theme
+
+from datetime import datetime, timedelta, timezone
 
 from config import WIDTH, HEIGHT
 
@@ -19,7 +20,6 @@ TZ = timezone(timedelta(hours=UTC_OFFSET_HOURS)) if UTC_OFFSET_HOURS is not None
 
 BG = (0, 0, 0)
 TRACK = (40, 36, 33)
-CLAY = (222, 122, 88)      # Claude terracotta (a touch brighter for the LCD)
 EYE = (0, 0, 0)
 CREAM = (250, 246, 236)
 MUTED = (170, 162, 150)
@@ -33,24 +33,8 @@ SANS_SB = F + "seguisb.ttf"
 SS = 3
 SYMBOLS = F + "seguisym.ttf"
 
-# Claude Code's thinking spinner, played forward then back like the CLI.
-SPINNER = ["·", "✢", "✳", "✶", "✻", "✽"]
-SPIN_SEQ = SPINNER + SPINNER[-2:0:-1]  # 10 steps, seamless ping-pong
-FRAMES = 20                            # multiple of 10 (spinner) and 4 (Clawd's steps)
+FRAMES = 20                            # multiple of 10 (spinner steps) and 4 (mascot poses)
 FRAME_DELAY = 120                      # ms -> 2.4 s loop
-
-# Claude Code-style status words; a new one is picked on every upload.
-VERBS = ["Unfurling", "Clauding", "Noodling", "Pondering", "Percolating", "Tinkering", "Brewing",
-         "Musing", "Conjuring", "Simmering", "Moseying", "Spelunking", "Combobulating", "Finagling",
-         "Marinating", "Ruminating", "Schlepping", "Whirring", "Wrangling", "Zigzagging", "Cogitating",
-         "Mulling", "Puttering", "Scheming", "Synthesizing", "Vibing", "Wibbling", "Doodling"]
-
-# Clawd on a 16x10 grid (traced from the reference image).
-BODY = (2, 0, 14, 8)        # x0, y0, x1, y1 (exclusive)
-EYES = ((4, 2), (11, 2))    # each eye is 1 wide x 2 tall
-ARMS = ((0, 4), (14, 4))    # each arm is 2 wide x 2 tall
-LEGS = (3, 5, 10, 12)       # leg columns, 2 tall below the body
-
 
 def _font(path, size):
     return ImageFont.truetype(path, int(size * SS))
@@ -61,16 +45,16 @@ def _accent(s):
         return HOT
     if s["pct"] >= 0.75 or s.get("projected", 0) >= 0.95:
         return WARN
-    return CLAY
+    return theme(s)["accent"]
 
 
 def _mix(a, b, t):
     return tuple(int(a[k] + (b[k] - a[k]) * t) for k in range(3))
 
 
-def _thinking(d, cx, y, verb, accent, i, frames):
-    """Claude Code spinner glyph + shimmering verb, centered at (cx, y)."""
-    glyph = SPIN_SEQ[i % len(SPIN_SEQ)]
+def _thinking(d, cx, y, verb, accent, i, frames, spinner):
+    """Spinner glyph + shimmering verb, centered at (cx, y)."""
+    glyph = spinner[i % len(spinner)]
     gf = _font(SYMBOLS, 9 if glyph == "·" else 15)
     tf = _font(SANS_SB, 14)
     text = verb + "…"
@@ -87,30 +71,30 @@ def _thinking(d, cx, y, verb, accent, i, frames):
         x += d.textlength(ch, font=tf)
 
 
-def _clawd(d, ox, oy, u, frame):
-    """Draw Clawd with top-left at (ox, oy), unit size u (supersampled px)."""
-    def cell(x, y, w=1, h=1, col=CLAY):
-        d.rectangle([ox + x * u, oy + y * u, ox + (x + w) * u - 1, oy + (y + h) * u - 1], fill=col)
+def sprites(s):
+    """The AI's ready-made animation frames, or None if it's drawn from cells."""
+    get = theme(s).get("sprites")
+    return get() if get else None
 
-    step = frame % 4
-    by = 1 if step in (1, 3) else 0          # body dips between strides
-    lift_a, lift_b = step == 0, step == 2    # leg pairs alternate -> little shuffle
-    for i, lx in enumerate(LEGS):
-        lifted = lift_a if i in (0, 2) else lift_b
-        length = 1 if (lifted or by) else 2
-        if length > 0:
-            cell(lx, BODY[3] + by, 1, length)
-    cell(BODY[0], BODY[1] + by, BODY[2] - BODY[0], BODY[3] - BODY[1])
-    wig = (frame // 4) % 2                   # arms take turns waving
-    for i, (ax, ay) in enumerate(ARMS):
-        raise_ = 1 if (i == wig and step in (0, 1)) else 0
-        cell(ax, ay + by - raise_, 2, 2)
-    blink = frame in (FRAMES - 4, FRAMES - 3)
-    for ex, ey in EYES:
-        if blink:
-            cell(ex, ey + 1 + by, 1, 1, EYE)
-        else:
-            cell(ex, ey + by, 1, 2, EYE)
+
+def draw_mascot(img, s, ox, oy, u, frame):
+    """Draw the selected AI's mascot in a 16u x 11u box with its top-left at (ox, oy)."""
+    ready = sprites(s)
+    if ready:
+        pic = ready[frame % len(ready)]
+        h = round(12.5 * u)                                  # taller than wide, so let it use a little more height
+        pic = pic.resize((max(1, round(pic.width * h / pic.height)), h), Image.LANCZOS)
+        img.paste(pic, (round(ox + 8 * u - pic.width / 2), round(oy + 5.5 * u - h / 2)), pic)
+        return
+    d = ImageDraw.Draw(img)
+    th = theme(s)
+    cells, eyes = th["mascot"](frame % 4)
+    if frame in (FRAMES - 4, FRAMES - 3):                    # blink: only the lower row of each eye
+        low = max(y for _, y in eyes)
+        eyes = {c for c in eyes if c[1] == low}
+    for group, col in ((cells, th["accent"]), (eyes, EYE)):
+        for x, y in group:                                   # edges rounded so neighbours never leave a seam
+            d.rectangle([round(ox + x * u), round(oy + y * u), round(ox + (x + 1) * u), round(oy + (y + 1) * u)], fill=col)
 
 
 def _battery(d, cx, y, pct):
@@ -129,6 +113,12 @@ def _battery(d, cx, y, pct):
     d.text((x0 + bw + 2 * SS + gap, y), label, font=f, fill=CREAM, anchor="lm")
 
 
+def clock(t):
+    """'6:39 PM' today, otherwise 'Dec 22'."""
+    t = t.astimezone(TZ)
+    return t.strftime("%I:%M %p").lstrip("0") if t.date() == datetime.now(TZ).date() else f"{t:%b} {t.day}"
+
+
 def status_note(s):
     """The short line saying how fresh/trustworthy the numbers are: (text, 'warn'|'muted'), or None when all is well."""
     st = s.get("api_status")
@@ -136,12 +126,17 @@ def status_note(s):
         return "sign in needed", "warn"
     if st == "no_cli":
         return "open Claude Code", "warn"
+    if st == "no_data":
+        return "no usage yet", "muted"
     if st == "renewing" and (s.get("source") == "estimate" or s.get("stale")):
         return "refreshing\u2026", "muted"
     if s.get("source") == "estimate":
         return "estimated", "muted"
-    if s.get("stale") and s.get("updated"):
-        return "as of " + s["updated"].astimezone(TZ).strftime("%I:%M %p").lstrip("0"), "warn"
+    if s.get("updated"):
+        if s.get("idle"):
+            return "idle since " + clock(s["updated"]), "muted"
+        if s.get("stale"):
+            return "as of " + clock(s["updated"]), "muted" if s.get("passive") else "warn"
     return None
 
 
@@ -180,7 +175,7 @@ def render_frames(s, frames=FRAMES):
             d.arc(box2, -90, -90 + 360 * max(wk, 0.01), fill=CREAM if wk < 0.9 else HOT, width=t2)
 
     # percentage + reset time
-    d.text((cx, 158 * SS), f"{round(pct * 100)}%", font=_font(SERIF_B, 32), fill=CREAM, anchor="mm")
+    d.text((cx, 156 * SS), f"{round(pct * 100)}%", font=_font(SERIF_B, 32), fill=CREAM, anchor="mm")
     note = status_note(s)
     if note:
         d.text((cx, 183 * SS), note[0], font=_font(SANS_SB, 12), fill=WARN if note[1] == "warn" else MUTED, anchor="mm")
@@ -193,17 +188,17 @@ def render_frames(s, frames=FRAMES):
     if wk is not None:
         d.text((cx, 200 * SS), f"week {round(wk * 100)}%", font=_font(SANS_SB, 11), fill=CREAM, anchor="mm")
 
-    # Clawd: 16x10 grid, unit 6px -> 96x60, under the battery
+    # mascot: 16-wide grid, unit 6px -> 96x60, under the battery
     u = 6 * SS
     ox, oy = cx - 8 * u, 46 * SS
     import random
-    verb = s.get("verb") or random.choice(VERBS)
+    verb = s.get("verb") or random.choice(theme(s)["verbs"])
     out = []
     for i in range(frames):
         img = base.copy()
         dd = ImageDraw.Draw(img)
-        _clawd(dd, ox, oy, u, i)
-        _thinking(dd, cx, 125 * SS, verb, accent, i, frames)
+        draw_mascot(img, s, ox, oy, u, i)
+        _thinking(dd, cx, 125 * SS, verb, accent, i, frames, theme(s)["spinner"])
         out.append(img.resize((WIDTH, HEIGHT), Image.LANCZOS))
     return out
 
@@ -235,7 +230,6 @@ if __name__ == "__main__":
     out = sys.argv[1] if len(sys.argv) > 1 else "preview.png"
     snap = meter_snapshot(TOKEN_BUDGET)
     if "--demo" in sys.argv:  # values from the Claude app screenshot
-        from datetime import datetime
         snap.update(pct=0.25, week_pct=0.61, projected=0, source="real", battery=snap.get("battery") or 100, reset_at=datetime.now().astimezone())
     fr = render_frames(snap)
     fr[0].save(out.replace(".png", ".gif"), save_all=True, append_images=fr[1:], duration=FRAME_DELAY, loop=0)

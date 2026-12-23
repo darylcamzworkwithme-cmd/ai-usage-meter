@@ -1,12 +1,13 @@
 # Claude Usage Meter
 
-A tiny, animated Claude Code usage meter for Windows. It shows your 5-hour and weekly limits at a glance on your **desktop**, in your **taskbar tray**, and on the built-in **screen of compatible keyboards**, with a pixel crab and Claude Code's "thinking" spinner.
+A tiny, animated usage meter for **Claude Code** and **OpenAI Codex** on Windows. It shows your 5-hour and weekly limits at a glance on your **desktop**, in your **taskbar tray**, and on the built-in **screen of compatible keyboards**. One switch flips everything between the two AIs: numbers, colours and mascot.
 
+- **Uses what you have:** with only Claude Code or only Codex installed, it shows that one and hides the switch.
 - **Works for everyone:** the desktop widget and tray icon need no special hardware.
 - **macOS:** an experimental, untested menu bar version is on the [`macos-experimental`](https://github.com/darylcamzworkwithme-cmd/claude-usage-meter/tree/macos-experimental) branch (see its `docs/MACOS.md`). Mac testers wanted.
 - **Keyboard screens:** RK N99 supported today, with more keyboards and brands on the roadmap (see [Keyboard compatibility](#keyboard-compatibility)).
 
-> **Unofficial.** Not affiliated with, endorsed by, or supported by Anthropic or Royal Kludge. "Claude" and the Claude pixel mascot are Anthropic's; "Royal Kludge"/"RK" are Royal Kludge's. Used here for identification only.
+> **Unofficial.** Not affiliated with, endorsed by, or supported by Anthropic, OpenAI or Royal Kludge. "Claude" and the Claude pixel mascot are Anthropic's; "OpenAI", "Codex" and the Codex mascot are OpenAI's; "Royal Kludge"/"RK" are Royal Kludge's. Used here for identification only.
 >
 > ⚠️ **Use at your own risk.** The keyboard feature writes to your keyboard screen's memory using a reverse-engineered protocol. The authors aren't liable for any damage to your keyboard, computer, data or accounts. Read the full **[Disclaimer](DISCLAIMER.md)** before using it.
 
@@ -16,11 +17,12 @@ A tiny, animated Claude Code usage meter for Windows. It shows your 5-hour and w
 
 ## Features
 
+- **One switch, two AIs**: click the switch on the pill or card, pick a row in the tray menu, or press `Ctrl+Alt+S`. The widget, card, tray icon and keyboard screen all follow.
 - **Desktop widget**: a slim pill docked on the taskbar or floating anywhere. Click it to open a `/usage`-style card with every plan limit, reset times, today's tokens, and a 5-hour activity graph. Works with multiple monitors.
-- **Tray icon**: a walking pixel crab that alternates with your usage %. Hover for details; right-click for the menu.
+- **Tray icon**: a walking mascot that alternates with your usage %. Hover for details; right-click for the menu.
 - **Keyboard screen**: a meter on your keyboard's built-in display (animated mascot, thinking spinner, usage ring, keyboard battery). Currently the RK N99's round knob screen; see compatibility below.
-- **Alerts**: Windows notifications at 75% / 90% and when your session resets.
-- **Hotkeys**: `Ctrl+Alt+W` shows or hides the widget; `Ctrl+Alt+C` shows the meter on the keyboard.
+- **Alerts**: Windows notifications at 75% / 90% and when your session resets, for each AI.
+- **Hotkeys**: `Ctrl+Alt+W` shows or hides the widget; `Ctrl+Alt+C` shows the meter on the keyboard; `Ctrl+Alt+S` switches AI.
 
 ## Keyboard compatibility
 
@@ -43,7 +45,7 @@ The whole project was made with Claude Code. [docs/PROMPTS.md](docs/PROMPTS.md) 
 ## Requirements
 
 - Windows 10/11, Python 3.10+
-- Claude Code installed and signed in
+- Claude Code and/or the OpenAI Codex app, installed and signed in
 - Optional: a [compatible keyboard](#keyboard-compatibility) for the keyboard-screen feature (currently the RK N99: USB cable for the screen, Bluetooth for battery level)
 
 ## Install
@@ -60,29 +62,35 @@ To start it at login, press `Win+R`, type `shell:startup`, and add a shortcut to
 
 ## Where the numbers come from
 
-Pick one in `config.py`. The first available source wins.
+Both AIs are read through their own official apps, using their own logins. This app never reads, stores or sends a login token.
 
-1. **Usage API** (`USE_USAGE_API = True`, off by default): the same numbers as Claude Code's `/usage`, including 5-hour, weekly, and per-model limits with exact reset times. It uses Claude Code's existing login; read [SECURITY.md](SECURITY.md) before enabling it. The endpoint is undocumented and may change.
-2. **Claude Code status line**: add `statusline.py` as your status line (instructions inside the file). Claude Code passes it `rate_limits` on supported plans.
-3. **Local estimate**: from your Claude Code logs. It's rough, it can't see resets or other devices, and it's labelled "estimated".
+| | First choice | If that isn't available |
+|---|---|---|
+| **Claude** | Claude Code's own `/usage` command, run in the background every 5 minutes. It's answered locally: no model call and no usage. If a run ever reports a cost, the app stops using it for 24 hours. | `statusline.py` as your Claude Code status line, then a rough estimate from local logs (labelled "estimated") |
+| **OpenAI** | The Codex app's own limits query (no model call) | The last limits Codex saved in its session files |
 
-Today's token counts and the activity graph always come from your local Claude Code logs.
+- The OpenAI side covers **Codex**. Ordinary ChatGPT chats have separate limits that aren't shown.
+- Today's token counts and the activity graph come from each app's local logs.
+- Choose which AIs to show with `PROVIDERS` in `config.py` (default: whatever is installed).
 
 ### If the meter says "refreshing..." or "sign in needed"
 
-Claude Code's login has two parts: an access token (about 8 hours) and the sign-in itself (about 30 days).
-
-- **"refreshing..."** is normal after sleep or a restart. The app asks Claude Code to renew its own token (`claude auth status`: no prompt, no usage) and retries automatically. Nothing to do.
-- **"sign in needed"** appears only when Claude Code reports you're signed out, the 30-day login has run out, or renewals keep failing for 45 minutes. Click the widget pill, or right-click the tray icon and choose **Sign in to Claude...**. It runs `claude auth login` and opens your browser; the app never sees your credentials.
-- You get one Windows notification when a sign-in is needed, and a heads-up 3 days before the 30-day login ends.
-- Renewals and sign-ins are logged (no tokens) in `~/.claude/rk-usage-events.log`, which helps if something looks off.
+- **"refreshing..."** is normal after sleep or a restart. It retries by itself.
+- **"sign in needed"** appears when Claude Code reports you're signed out, or its usage can't be read for 45 minutes. Click the widget pill, or right-click the tray icon and choose **Sign in to Claude...**. It runs `claude auth login` and opens your browser; the app never sees your credentials.
+- You get one Windows notification when a sign-in is needed, and a heads-up 3 days before your login ends.
+- Status changes are logged (no tokens) in `~/.claude/ai-usage-events.log`.
 - Sign-in options (SSO, email) are in `config.py` (`SIGN_IN_ARGS`).
+- For Codex, sign in from the Codex app.
+
+### Adding another AI
+
+Add a module to `providers/` with `ID`, `NAME`, `available()` and `snapshot()`, list it in `providers/__init__.py`, and give it a colour and mascot in `themes.py`. `providers/codex.py` is a good example. The AI needs an official, local way to read its limits; please don't add ones that scrape websites or copy login tokens.
 
 ## Keyboard screens: read this first (RK N99)
 
 - The screen is a separate USB device. It can only be updated **over the USB cable**; Bluetooth and the 2.4 GHz dongle can't carry screen data. On wireless, the screen keeps showing the last meter.
 - Uploading replaces the screen's **custom GIF slot**. Back up your own GIF first; you can restore the factory animation with RK's official software.
-- Uploads write to the screen's flash memory, so the app uploads at most every 30 minutes, and only when something visible changes.
+- Uploads write to the screen's flash memory, so the app uploads at most every 30 minutes, and only when something visible changes. Switching AI is the exception: it uploads once, a few seconds after you switch (about 80 seconds with a loading screen).
 - **Use at your own risk.** The protocol was reverse-engineered for interoperability; see [docs/PROTOCOL.md](docs/PROTOCOL.md). Other RK models aren't tested.
 
 ## Files
@@ -94,7 +102,11 @@ Claude Code's login has two parts: an access token (about 8 hours) and the sign-
 | `render.py` | Draws the round keyboard meter |
 | `rk_screen.py` | RK N99 screen protocol: ID check, upload, show (new keyboards go in modules next to it) |
 | `tools/detect.py` | Read-only: lists connected RK keyboards and whether they're supported |
-| `usage.py` / `usage_api.py` / `statusline.py` | Usage data sources |
+| `providers/` | One module per AI: `claude.py`, `codex.py` |
+| `themes.py` | Colours, mascots and wording per AI |
+| `codex_app.py` | Finds your installed Codex app and loads its mascot from there (nothing is copied or bundled) |
+| `usage.py` / `statusline.py` | Local Claude Code logs and the status line source |
+| `tests/` | `python -m unittest discover tests`; `preview.py` draws every screen into one picture |
 | `battery.py` | Keyboard battery over Bluetooth LE (read-only) |
 | `tools/hidlog.js` | Optional WebHID logger for studying other RK keyboards |
 

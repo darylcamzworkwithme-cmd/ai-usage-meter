@@ -1,11 +1,9 @@
 """Settings for Claude Usage Meter. Edit and restart the app."""
 
-# Real plan limits (5-hour / weekly %, reset times) from the same endpoint Claude Code's /usage uses.
-# OFF by default. When True, the app reads Claude Code's own login token from ~/.claude/.credentials.json
-# and sends it ONLY to api.anthropic.com (exactly what Claude Code does). The endpoint is undocumented
-# and may change. See SECURITY.md. When False, limits come from the Claude Code status line
-# (statusline.py) or a local estimate.
-USE_USAGE_API = False
+# Which AIs to show. "auto" = every one that is set up on this computer; or a list, e.g. ["claude", "openai"].
+# Claude is read by asking Claude Code (`/usage`: free, no model call). OpenAI is read from Codex's own local
+# session files. This app never reads or stores a login token for either. See SECURITY.md.
+PROVIDERS = "auto"
 
 # Only used for the local estimate (when real limits aren't available): tokens in one 5-hour block
 # that count as 100%.
@@ -26,6 +24,8 @@ UPDATE_EVERY = 1800
 # Global hotkeys (modifiers: ctrl, alt, shift, win).
 HOTKEY = "ctrl+alt+c"          # show the meter on the keyboard screen
 WIDGET_HOTKEY = "ctrl+alt+w"   # show/hide the desktop widget
+
+SWITCH_HOTKEY = "ctrl+alt+s"   # switch between AIs
 
 # Windows notifications when the session crosses these levels, and when it resets.
 ALERT_LEVELS = (0.75, 0.90)

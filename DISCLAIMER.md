@@ -12,7 +12,7 @@ In no event shall the author(s) or contributors be liable for any claim, damages
 
 - **Damage to hardware**: your keyboard, its screen, firmware, flash memory, battery or USB/Bluetooth components (for example a keyboard that stops working, needs reflashing, or is "bricked").
 - **Damage to your computer**: crashes, data loss, corrupted settings, or problems with drivers or other software.
-- **Account or service issues**: any effect on your Claude, Anthropic, GitHub or other accounts, including changes, rate limits or restrictions by those services.
+- **Account or service issues**: any effect on your Claude, Anthropic, OpenAI, GitHub or other accounts, including changes, rate limits or restrictions by those services.
 - **Voided warranties**: using unofficial tools may void your device's manufacturer warranty.
 - **Any indirect, incidental or consequential loss**, including lost time, work or data.
 
@@ -24,12 +24,12 @@ In no event shall the author(s) or contributors be liable for any claim, damages
 
 ## About usage data
 
-- The optional usage-API mode (off by default) uses an **undocumented Anthropic endpoint** that may change, break or be restricted at any time. Enable it only if you accept that. See [SECURITY.md](SECURITY.md).
+- Usage is read through Claude Code's and Codex's own commands. Their output and interfaces may change or stop working at any time.
 - Usage numbers, estimates and graphs are **for information only** and may be inaccurate. Don't rely on them for billing, compliance or other decisions.
 
 ## No affiliation
 
-This is an independent, unofficial community project. It is **not affiliated with, endorsed by or sponsored by Anthropic, Royal Kludge, or any keyboard manufacturer** named in this repository. "Claude", the Claude mascot and related marks belong to Anthropic; "Royal Kludge" and "RK" belong to their owner; other names belong to their respective owners. They're used only to describe compatibility.
+This is an independent, unofficial community project. It is **not affiliated with, endorsed by or sponsored by Anthropic, OpenAI, Royal Kludge, or any keyboard manufacturer** named in this repository. "Claude", the Claude mascot and related marks belong to Anthropic; "OpenAI", "ChatGPT", "Codex", the Codex mascot and related marks belong to OpenAI; "Royal Kludge" and "RK" belong to their owner; other names belong to their respective owners. They're used only to describe compatibility.
 
 ## Third-party tools
 

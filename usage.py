@@ -74,24 +74,6 @@ def snapshot(token_budget):
     }
 
 
-RATE_FILE = Path.home() / ".claude" / "rk-usage.json"  # written by statusline.py
-
-# $ per million tokens (Anthropic first-party list prices; cache write = 1.25x (5m) / 2x (1h) input).
-PRICES = {  # model prefix: (input, output, cache_read)
-    "claude-fable-5-2": (8.0, 40.0, 0.20),
-    "claude-opus-5-5": (4.0, 20.0, 0.20),
-    "claude-sonnet-5-5": (2.0, 10.0, 0.10),
-    "claude-haiku-5-5": (0.10, 0.50, 0.01),
-}
-
-
-def _price(model):
-    for k, v in PRICES.items():
-        if model.startswith(k):
-            return v
-    return None
-
-
 def _nice_model(m):
     if not m:
         return None
@@ -100,119 +82,32 @@ def _nice_model(m):
 
 
 def stats(now=None):
-    """Today's local Claude Code stats: tokens in/out, ~cost, top model, last-5h activity (15-min bars)."""
+    """Today's local Claude Code stats: tokens in/out, top model, last-5h activity (15-min bars)."""
     now = now or datetime.now(timezone.utc)
     today = datetime.now().astimezone().replace(hour=0, minute=0, second=0, microsecond=0)
     since = min(today.astimezone(timezone.utc), now - WINDOW)
     tin = tout = 0
-    cost = 0.0
     by_model = {}
     bars = [0] * 20
     for ts, model, u in _entries(since):
-        cc = u.get("cache_creation") or {}
-        c1h, c5m = cc.get("ephemeral_1h_input_tokens", 0), cc.get("ephemeral_5m_input_tokens", 0)
         cw = u.get("cache_creation_input_tokens", 0)
-        if not (c1h or c5m):
-            c5m = cw
         inp, out, cr = u.get("input_tokens", 0), u.get("output_tokens", 0), u.get("cache_read_input_tokens", 0)
         if ts >= today:
             tin += inp + cw + cr
             tout += out
             by_model[model] = by_model.get(model, 0) + inp + cw + out
-            p = _price(model)
-            if p:
-                cost += (inp * p[0] + c5m * p[0] * 1.25 + c1h * p[0] * 2 + cr * p[2] + out * p[1]) / 1e6
         age = (now - ts).total_seconds()
         if 0 <= age < WINDOW.total_seconds():
             bars[19 - int(age // 900)] += inp + cw + out
     top = max(by_model, key=by_model.get) if by_model else None
-    return {"in": tin, "out": tout, "cost": cost, "top_model": _nice_model(top), "bars": bars}
+    return {"in": tin, "out": tout, "top_model": _nice_model(top), "bars": bars}
 
 
-def _window(rec, key, now):
-    w = rec.get(key)
-    if not w or w.get("used_percentage") is None:
-        return None
-    reset = datetime.fromtimestamp(w["resets_at"], timezone.utc) if w.get("resets_at") else None
-    if reset and reset <= now:  # window rolled over since we last heard: it's back to 0
-        return {"pct": 0.0, "reset_at": None, "reset_in": None}
-    return {"pct": min(w["used_percentage"] / 100, 1.0), "reset_at": reset,
-            "reset_in": (reset - now) if reset else None}
-
-
-def real_limits():
-    """Real plan usage: the optional usage API, else Claude Code's status line file, else None."""
-    rec = None
-    try:
-        from config import USE_USAGE_API
-        if USE_USAGE_API:
-            import time as _t
-            from usage_api import fetch
-            api = fetch()
-            if api:
-                rec = dict(api, updated=api.get("fetched_at") or _t.time())
-    except Exception:
-        rec = None
-    if rec is None:
-        try:
-            rec = json.loads(RATE_FILE.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return None
-    now = datetime.now(timezone.utc)
-    out = {"session": _window(rec, "five_hour", now), "week": _window(rec, "seven_day", now),
-           "updated": datetime.fromtimestamp(rec.get("updated", 0), timezone.utc),
-           "limits_raw": rec.get("limits") or []}
-    return out if (out["session"] or out["week"]) else None
-
-
-def meter_snapshot(token_budget):
-    """What the keyboard shows: real limits when known, otherwise the local estimate."""
-    est = snapshot(token_budget)
-    real = real_limits()
-    if real and real["session"]:
-        s = real["session"]
-        est.update(pct=s["pct"], reset_at=s["reset_at"], reset_in=s["reset_in"], projected=0.0, source="real")
-    else:
-        est["source"] = "estimate"
-    try:
-        from battery import battery_percent
-        est["battery"] = battery_percent()
-    except Exception:
-        est["battery"] = None
-    est["week_pct"] = real["week"]["pct"] if real and real["week"] else None
-    est["updated"] = real["updated"] if real else None
-    try:
-        from config import USE_USAGE_API
-        from usage_api import status as _api_status
-        est["api_status"] = _api_status() if USE_USAGE_API else "off"
-    except Exception:
-        est["api_status"] = "unknown"
-    est["login_expires_at"] = None
-    try:
-        from config import USE_USAGE_API as _use_api
-        if _use_api:
-            from usage_api import login_info
-            _le = login_info().get("login_expires_at")
-            est["login_expires_at"] = datetime.fromtimestamp(_le, timezone.utc) if _le else None
-    except Exception:
-        pass
-    now = datetime.now(timezone.utc)
-    lims = []
-    for l in (real or {}).get("limits_raw") or []:
-        ra = datetime.fromtimestamp(l["resets_at"], timezone.utc) if l.get("resets_at") else None
-        if ra and ra <= now:  # that window has reset since the numbers were fetched
-            lims.append({"label": l["label"], "pct": 0.0, "reset_at": None})
-        else:
-            lims.append({"label": l["label"], "pct": min(l["percent"] / 100, 1.0), "reset_at": ra})
-    est["limits"] = lims
-    # Real numbers that are more than 15 minutes old are shown "as of <time>", never silently.
-    est["stale"] = bool(real and real.get("updated") and (now - real["updated"]).total_seconds() > 15 * 60)
-    try:
-        est["stats"] = stats(now)
-    except Exception:
-        est["stats"] = None
-    est["week_reset_at"] = real["week"]["reset_at"] if real and real["week"] else None
-    return est
+def meter_snapshot(_token_budget=None):
+    """Claude's snapshot plus keyboard battery, for running meter.py or tray.py on their own."""
+    from battery import battery_percent
+    from providers import claude
+    return dict(claude.snapshot(), battery=battery_percent())
 
 
 if __name__ == "__main__":

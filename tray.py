@@ -15,39 +15,28 @@ import pystray
 from PIL import Image, ImageDraw, ImageFont
 
 from config import TOKEN_BUDGET
-from render import CLAY, CREAM, FRAMES, FRAME_DELAY, HOT, TZ, TRACK, WARN, _accent
+from themes import theme
+from render import CREAM, FRAMES, FRAME_DELAY, TZ, TRACK, _accent, sprites
 from usage import meter_snapshot
 
 ICON = 64            # drawn at 64px; Windows scales it down to the tray size
 TICK = 0.25          # seconds per animation step
 REFRESH = 60         # seconds between usage reads
 
-# Clawd on his native 16x10 grid (same as the keyboard), 4 walking poses.
-def _clawd_pose(step):
-    cells = set()
-    by = 1 if step in (1, 3) else 0
-    for x in range(2, 14):
-        for y in range(0, 8):
-            cells.add((x, y + by))
-    for ax in (0, 1, 14, 15):
-        for y in (4, 5):
-            cells.add((ax, y + by))
-    lifted = {0: (3, 10), 2: (5, 12)}.get(step, ())
-    for lx in (3, 5, 10, 12):
-        length = 1 if (lx in lifted or by) else 2
-        for y in range(length):
-            cells.add((lx, 8 + by + y))
-    eyes = {(4, 2 + by), (4, 3 + by), (11, 2 + by), (11, 3 + by)}
-    return cells - eyes
-
-
-def _clawd_icon(step, color):
+def _mascot_icon(snap, step, color=None):
+    """The selected AI's mascot (eyes see-through), tinted by how close it is to the limit."""
     img = Image.new("RGBA", (ICON, ICON), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
-    u = 4  # 16x4 = 64 wide, 11x4 = 44 tall
-    oy = (ICON - 11 * u) // 2
-    for x, y in _clawd_pose(step):
-        d.rectangle([x * u, oy + y * u, x * u + u - 1, oy + y * u + u - 1], fill=color)
+    ready = sprites(snap)
+    if ready:
+        pic = ready[step].copy()
+        pic.thumbnail((ICON, ICON))
+        img.paste(pic, ((ICON - pic.width) // 2, (ICON - pic.height) // 2))
+        return img
+    cells, eyes = theme(snap)["mascot"](step % 4)
+    u, oy = 4, (ICON - 44) // 2
+    for x, y in cells - eyes:
+        d.rectangle([x * u, oy + y * u, x * u + u - 1, oy + y * u + u - 1], fill=color or theme(snap)["accent"])
     return img
 
 
@@ -67,7 +56,7 @@ def _pct_icon(pct, color):
 class Tray:
     def __init__(self):
         self.snap = None
-        self.icon = pystray.Icon("claude-meter", _clawd_icon(0, CLAY), "Claude usage", menu=pystray.Menu(
+        self.icon = pystray.Icon("claude-meter", _mascot_icon(None, 0), "Claude usage", menu=pystray.Menu(
             pystray.MenuItem("Show on keyboard", self._show_kb, default=True),
             pystray.MenuItem("Desktop widget", self._widget),
             pystray.MenuItem("Quit", lambda: self.icon.stop()),
@@ -97,10 +86,10 @@ class Tray:
         step = 0
         while True:
             s = self.snap
-            color = _accent(s) if s else CLAY
+            color = _accent(s) if s else None
             phase = step % 16
             if phase < 8 or not s:
-                self.icon.icon = _clawd_icon(phase % 4, color)
+                self.icon.icon = _mascot_icon(s, phase % 4, color)
             elif phase == 8:
                 self.icon.icon = _pct_icon(s["pct"], color)
             step += 1
@@ -111,7 +100,7 @@ class Tray:
             try:
                 from rk_screen import show
                 show(FRAMES, FRAME_DELAY)
-            except Exception as e:
+            except Exception:
                 self.icon.notify("Plug in the keyboard's USB cable to show the meter on it.", "Claude meter")
         threading.Thread(target=go, daemon=True).start()
 

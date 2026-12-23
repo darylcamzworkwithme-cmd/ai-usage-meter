@@ -1,14 +1,15 @@
-"""Laptop meter: Clawd + Claude Code thinking line + session usage. Two modes (right-click to switch):
+"""Desktop meter: mascot, thinking line and usage of the selected AI. Two modes (right-click to change):
 
   Docked   - a slim pill sitting on the taskbar (slide it left/right along the taskbar)
   Floating - a larger pill you can drag anywhere
 
-  pythonw widget.py          Ctrl+Alt+W shows/hides it. Position and mode are remembered.
+The switch on the pill (and on the card) flips between AIs. Clicking anywhere else opens the full card.
+
+  pythonw app.py is the normal way to run it. Position, mode and selected AI are remembered.
 """
 import ctypes
 import json
 import random
-import sys
 import threading
 import tkinter as tk
 from pathlib import Path
@@ -16,15 +17,17 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont, ImageTk
 
 import render as R
-from config import TOKEN_BUDGET
-from usage import meter_snapshot
+from themes import THEMES, theme
 
 STATE = Path(__file__).with_name("widget_state.json")
 REFRESH_MS = 60_000
 KEY_RGB, KEY_HEX = (255, 0, 254), "#ff00fe"
 PANEL, BORDER = (22, 21, 20), (58, 54, 50)
-FLOAT_SIZE = (300, 92)   # logical px
-DOCK_SIZE = (210, 38)
+FLOAT_SIZE = (330, 92)   # logical px
+DOCK_SIZE = (244, 38)
+DOCK_SWITCH = (204, 11, 232, 27)    # x0, y0, x1, y1 of the slide switch on the docked pill
+FLOAT_SWITCH = (204, 12, 314, 32)   # segmented switch on the floating pill
+CARD_SWITCH = (14, 12, 286, 38)     # segmented switch on the card
 
 
 def _dpi_aware():
@@ -80,6 +83,61 @@ class Pen:
         return ImageFont.truetype(path, max(1, int(size * self.k)))
 
 
+def _choices(s):
+    """AIs to switch between: [{"id", "name", "pct"}]; empty when only one is set up (then no switch is drawn)."""
+    c = s.get("switch") or []
+    return c if len(c) > 1 else []
+
+
+def _color(pid):
+    return THEMES.get(pid, THEMES["claude"])["accent"]
+
+
+def _slide_switch(d, s, k):
+    """Small on/off-style switch: the knob sits on the selected AI's side, in its colour."""
+    ch = _choices(s)
+    if not ch:
+        return
+    x0, y0, x1, y1 = (v * k for v in DOCK_SWITCH)
+    h, i = y1 - y0, next((n for n, c in enumerate(ch) if c["id"] == s["provider"]), 0)
+    col = _color(s["provider"])
+    d.rounded_rectangle([x0, y0, x1, y1], radius=h / 2, fill=R._mix(PANEL, col, 0.35))
+    m = 2 * k
+    kx = x0 + m + (x1 - x0 - h) * i / (len(ch) - 1)
+    d.ellipse([kx, y0 + m, kx + h - 2 * m, y1 - m], fill=col)
+
+
+def _segments(d, p, s, rect, size, show_pct=False):
+    """Segmented switch: one named segment per AI, the selected one filled with its colour."""
+    ch, k = _choices(s), p.k
+    if not ch:
+        return
+    x0, y0, x1, y1 = (v * k for v in rect)
+    rad = (y1 - y0) / 2
+    d.rounded_rectangle([x0, y0, x1, y1], radius=rad, fill=R.TRACK)
+    w = (x1 - x0) / len(ch)
+    for i, c in enumerate(ch):
+        on, a = c["id"] == s["provider"], x0 + i * w
+        if on:
+            d.rounded_rectangle([a, y0, a + w, y1], radius=rad, fill=_color(c["id"]))
+        text = c["name"] + (f"  {round(c['pct'] * 100)}%" if show_pct else "")
+        d.text((a + w / 2, (y0 + y1) / 2), text, font=p.f(R.SANS_SB, size), fill=(24, 20, 18) if on else R.MUTED, anchor="mm")
+
+
+def switch_hit(s, surface, x, y):
+    """Which AI a click at logical (x, y) selects on "dock" / "float" / "card", or None if it's not on the switch."""
+    ch = _choices(s or {})
+    rect = {"dock": DOCK_SWITCH, "float": FLOAT_SWITCH, "card": CARD_SWITCH}[surface]
+    pad = 8                                                   # forgiving click area
+    if not ch or not (rect[0] - pad <= x <= rect[2] + pad and rect[1] - pad <= y <= rect[3] + pad):
+        return None
+    if surface == "dock":                                     # a switch: any click flips to the next AI
+        ids = [c["id"] for c in ch]
+        return ids[(ids.index(s["provider"]) + 1) % len(ids)] if s["provider"] in ids else ids[0]
+    i = int((x - rect[0]) / (rect[2] - rect[0]) * len(ch))
+    return ch[max(0, min(i, len(ch) - 1))]["id"]
+
+
 def _login_verb(s, verb, accent):
     """When a real sign-in is needed, the thinking line says so (amber) instead of a random word."""
     if s.get("api_status") == "needs_login":
@@ -87,9 +145,9 @@ def _login_verb(s, verb, accent):
     return verb, accent
 
 
-def _verb(d, p, x, y, verb, accent, i, frames, size, bg):
+def _verb(d, p, x, y, verb, accent, i, frames, size, bg, spinner):
     k = p.k
-    glyph = R.SPIN_SEQ[i % len(R.SPIN_SEQ)]
+    glyph = spinner[i % len(spinner)]
     d.text((x + size * 0.5 * k, y), glyph, font=p.f(R.SYMBOLS, size * (0.6 if glyph == "·" else 1.0)),
            fill=accent, anchor="mm")
     x += size * 1.35 * k
@@ -137,6 +195,7 @@ def float_frames(s, scale, verb):
         side = "resets " + s["reset_at"].astimezone(R.TZ).strftime("%I:%M %p").lstrip("0") if s.get("reset_at") else ""
     d.text((right, 51 * k), side, font=p.f(R.SANS_SB, 10), fill=R.WARN if (note and note[1] == "warn") else R.MUTED, anchor="rs")
     _bar(d, tx, right, 60 * k, 6 * k, pct, accent)
+    _segments(d, p, s, FLOAT_SWITCH, 9.5)
     wk = s.get("week_pct")
     if wk is not None:
         lab = f"week {round(wk * 100)}%"
@@ -147,8 +206,8 @@ def float_frames(s, scale, verb):
     for i in range(R.FRAMES):
         img = base.copy()
         dd = ImageDraw.Draw(img)
-        R._clawd(dd, 14 * k, 24 * k, 4 * k, i)
-        _verb(dd, p, tx - 2 * k, 22 * k, *_login_verb(s, verb, accent), i, R.FRAMES, 12, PANEL)
+        R.draw_mascot(img, s, 14 * k, 24 * k, 4 * k, i)
+        _verb(dd, p, tx - 2 * k, 22 * k, *_login_verb(s, verb, accent), i, R.FRAMES, 12, PANEL, theme(s)["spinner"])
         out.append(_finish(img, round(W * scale), round(H * scale), round(22 * scale)))
     return out
 
@@ -160,17 +219,18 @@ def dock_frames(s, scale, verb):
     base = Image.new("RGB", (int(W * k), int(H * k)), BORDER)  # outside = border color: no magenta fringe
     d = ImageDraw.Draw(base)
     d.rounded_rectangle([0, 0, W * k - 1, H * k - 1], radius=H / 2 * k, fill=PANEL, outline=BORDER, width=int(k))
-    tx, right = 50 * k, (W - 14) * k
+    tx, right = 50 * k, ((DOCK_SWITCH[0] - 10) if _choices(s) else (W - 14)) * k
     num = f"{round(pct * 100)}%"
     nf = p.f("C:/Windows/Fonts/segoeuib.ttf", 12)
     d.text((right, 13 * k), num, font=nf, fill=R.CREAM, anchor="rm")
     _bar(d, tx, right, 25 * k, 4 * k, pct, accent)
+    _slide_switch(d, s, k)
     out = []
     for i in range(R.FRAMES):
         img = base.copy()
         dd = ImageDraw.Draw(img)
-        R._clawd(dd, 12 * k, 8 * k, 2 * k, i)  # 32x20 Clawd
-        _verb(dd, p, tx - 1 * k, 13 * k, *_login_verb(s, verb, accent), i, R.FRAMES, 10, PANEL)
+        R.draw_mascot(img, s, 12 * k, 8 * k, 2 * k, i)
+        _verb(dd, p, tx - 1 * k, 13 * k, *_login_verb(s, verb, accent), i, R.FRAMES, 10, PANEL, theme(s)["spinner"])
         out.append(_finish(img, round(W * scale), round(H * scale), round(H / 2 * scale)))
     return out
 
@@ -189,6 +249,8 @@ REGULAR = "C:/Windows/Fonts/segoeui.ttf"
 def _reset_text(ra):
     import datetime as dt
     ra = ra.astimezone(R.TZ)
+    if ra - dt.datetime.now(dt.timezone.utc) > dt.timedelta(days=6):      # a weekday alone would be ambiguous
+        return f"Resets {ra:%b} {ra.day}"
     if ra.date() == dt.datetime.now(R.TZ).date():
         return "Resets " + ra.strftime("%I:%M %p").lstrip("0")
     return "Resets " + ra.strftime("%a ") + ra.strftime("%I:%M %p").lstrip("0")
@@ -199,18 +261,19 @@ def card_frames(s, scale, verb):
     p, k = Pen(scale), R.SS * scale
     lims = s.get("limits") or [{"label": "5-hour limit", "pct": s["pct"], "reset_at": s.get("reset_at")}]
     st = s.get("stats")
-    W = CARD_W
-    H = 46 + 38 * len(lims) + (92 if st else 8)
+    W, top = CARD_W, 34 if _choices(s) else 0      # room for the switch
+    H = top + 46 + 38 * len(lims) + (92 if st else 8)
     accent = R._accent(s)
     base = Image.new("RGB", (int(W * k), int(H * k)), BORDER)  # outside = border color: no magenta fringe
     d = ImageDraw.Draw(base)
     d.rounded_rectangle([0, 0, W * k - 1, H * k - 1], radius=18 * k, fill=PANEL, outline=BORDER, width=int(k))
     L, Rr = 18 * k, (W - 18) * k
+    _segments(d, p, s, CARD_SWITCH, 11, show_pct=True)
     lf = p.f(R.SANS_SB, 10.5)
-    y = 46 * k
+    y = (top + 46) * k
     for n, l in enumerate(lims):
         pct = l["pct"]
-        col = R.HOT if pct >= 0.9 else R.WARN if pct >= 0.75 else (accent if n == 0 else R.CLAY)
+        col = R.HOT if pct >= 0.9 else R.WARN if pct >= 0.75 else (accent if n == 0 else theme(s)["accent"])
         d.text((L, y), l["label"], font=lf, fill=R.CREAM, anchor="ls")
         pt = f"{round(pct * 100)}%"
         pw = d.textlength(pt, font=lf)
@@ -222,7 +285,7 @@ def card_frames(s, scale, verb):
     if st:
         y += 2 * k
         d.line([L, y - 14 * k, Rr, y - 14 * k], fill=BORDER, width=int(k))
-        d.text((L, y), "Today", font=p.f(R.SANS_SB, 9.5), fill=R.MUTED, anchor="ls")
+        d.text((L, y), {"openai": "Codex today"}.get(s.get("provider"), "Today"), font=p.f(R.SANS_SB, 9.5), fill=R.MUTED, anchor="ls")
         d.text((Rr, y), st.get("top_model") or "", font=p.f(R.SANS_SB, 9.5), fill=R.MUTED, anchor="rs")
         y += 18 * k
         d.text((L, y), f"{_human(st['in'])} in  \u00b7  {_human(st['out'])} out", font=p.f(R.SANS_SB, 12),
@@ -237,36 +300,36 @@ def card_frames(s, scale, verb):
             x0 = L + i * (bw + gap)
             hh = max(gh * v / mx, 2 * k)
             d.rounded_rectangle([x0, y + gh - hh, x0 + bw, y + gh], radius=min(bw / 2, 2 * k),
-                                fill=R.CLAY if v else R.TRACK)
+                                fill=theme(s)["accent"] if v else R.TRACK)
         d.text((L, y + gh + 12 * k), "5h ago", font=p.f(REGULAR, 8.5), fill=R.MUTED, anchor="ls")
         d.text((Rr, y + gh + 12 * k), "now", font=p.f(REGULAR, 8.5), fill=R.MUTED, anchor="rs")
     out = []
     for i in range(R.FRAMES):
         img = base.copy()
         dd = ImageDraw.Draw(img)
-        R._clawd(dd, 18 * k, 13 * k, 1.5 * k, i)  # 24x15 Clawd
-        _verb(dd, p, 50 * k, 20 * k, *_login_verb(s, verb, accent), i, R.FRAMES, 11, PANEL)
+        R.draw_mascot(img, s, 18 * k, (top + 13) * k, 1.5 * k, i)
+        _verb(dd, p, 50 * k, (top + 20) * k, *_login_verb(s, verb, accent), i, R.FRAMES, 11, PANEL, theme(s)["spinner"])
         note = R.status_note(s)
         if note:
-            dd.text((Rr, 20 * k), note[0] + (" \u203a" if note[0] == "sign in needed" else ""), font=p.f(REGULAR, 9),
+            dd.text((Rr, (top + 20) * k), note[0] + (" \u203a" if note[0] == "sign in needed" else ""), font=p.f(REGULAR, 9),
                     fill=R.WARN if note[1] == "warn" else R.MUTED, anchor="rm")
         elif s.get("updated"):
             import datetime as dt
             mins = int((dt.datetime.now(dt.timezone.utc) - s["updated"]).total_seconds() // 60)
             ago = "just now" if mins < 1 else f"{mins}m ago" if mins < 120 else f"{mins // 60}h ago"
-            dd.text((Rr, 20 * k), ago, font=p.f(REGULAR, 9), fill=R.MUTED, anchor="rm")
+            dd.text((Rr, (top + 20) * k), ago, font=p.f(REGULAR, 9), fill=R.MUTED, anchor="rm")
         out.append(_finish(img, round(W * scale), round(H * scale), round(18 * scale)))
     return out
 
 
 # ---------- window ----------
 class Widget:
-    def __init__(self, provider=None, root=None, on_sign_in=None):
-        """provider: callable returning the latest snapshot (shared by app.py); None = read it ourselves."""
+    def __init__(self, provider, on_sign_in, on_switch):
+        """provider: returns the selected AI's latest snapshot. on_switch(id): the user picked another AI."""
         _dpi_aware()
         self.provider = provider
-        self.on_sign_in = on_sign_in   # app.py supplies this; standalone falls back to usage_api.sign_in
-        self.root = root or tk.Tk()
+        self._sign_in, self.on_switch = on_sign_in, on_switch
+        self.root = tk.Tk()
         self.scale = self.root.winfo_fpixels("1i") / 96
         self.root.overrideredirect(True)
         self.root.attributes("-topmost", True)
@@ -281,7 +344,7 @@ class Widget:
         self.frames, self.i, self.pending, self.snap, self.visible = [], 0, None, None, True
         self.card = None            # expanded /usage card (Toplevel), toggled by clicking the pill
         self.card_frames, self.card_pending = [], None
-        self.verb = random.choice(R.VERBS)
+        self.verbs = {pid: random.choice(t["verbs"]) for pid, t in THEMES.items()}
 
         self.menu = tk.Menu(self.root, tearoff=0)
         self.menu.add_command(label="", command=self._switch_mode)
@@ -374,6 +437,10 @@ class Widget:
     def _drop(self, e):
         px, py = getattr(self, "_press", (e.x_root, e.y_root))
         if abs(e.x_root - px) < 4 and abs(e.y_root - py) < 4:  # a click, not a drag
+            pick = switch_hit(self.snap, self.state["mode"], e.x / self.scale, e.y / self.scale)
+            if pick:
+                self.on_switch(pick)
+                return
             if self.card is None and (self.snap or {}).get("api_status") == "needs_login":
                 self._sign_in()  # the pill says "sign in needed": one click starts it
                 return
@@ -396,25 +463,11 @@ class Widget:
             pass
 
     # ---------- expanded card ----------
-    def _sign_in(self):
-        """Start Claude Code's browser sign-in (we never see the credentials), then refresh the numbers."""
-        if self.on_sign_in:
-            self.on_sign_in()
+    def _card_click(self, e):
+        pick = switch_hit(self.snap, "card", e.x / self.scale, e.y / self.scale)
+        if pick:
+            self.on_switch(pick)                              # stays open, shows the other AI
             return
-
-        def go():
-            try:
-                from usage_api import reset_state, sign_in
-                proc = sign_in()
-                if proc is not None:
-                    proc.wait()
-                    reset_state()
-                    self._refresh_once()
-            except Exception as e:
-                print("sign-in failed:", e, flush=True)
-        threading.Thread(target=go, daemon=True).start()
-
-    def _card_click(self):
         if (self.snap or {}).get("api_status") == "needs_login":
             self._toggle_card()
             self._sign_in()
@@ -436,14 +489,14 @@ class Widget:
         self.card.geometry("+-10000+-10000")
         self.card_label = tk.Label(self.card, bg=KEY_HEX, bd=0)
         self.card_label.pack()
-        self.card_label.bind("<Button-1>", lambda e: self._card_click())
+        self.card_label.bind("<Button-1>", self._card_click)
         self.card_label.bind("<Button-3>", self._popup)
         self._rebuild_card()
 
     def _rebuild_card(self):
         if self.card is None or self.snap is None:
             return
-        self.card_pending = card_frames(self.snap, self.scale, self.verb)
+        self.card_pending = card_frames(self.snap, self.scale, self.verbs.get(self.snap.get("provider"), "Thinking"))
 
     def _place_card(self, w, h):
         wx, wy = self.root.winfo_x(), self.root.winfo_y()
@@ -463,11 +516,8 @@ class Widget:
         self.root.after(1500, self._keep_on_top)
 
     def close(self):
-        if self.provider:          # inside app.py: just hide; the tray icon keeps running
-            if self.visible:
-                self._toggle()
-        else:
-            self.root.destroy()
+        if self.visible:          # just hide; the tray icon keeps running
+            self._toggle()
 
     def set_mode(self, mode):
         if mode == "hidden":
@@ -500,7 +550,7 @@ class Widget:
 
     def _build(self):
         try:
-            snap = self.provider() if self.provider else meter_snapshot(TOKEN_BUDGET)
+            snap = self.provider()
             if snap is not None:
                 self.snap = snap
                 self._rebuild_frames()
@@ -511,7 +561,7 @@ class Widget:
         if self.snap is None:
             return
         make = dock_frames if self.state["mode"] == "dock" else float_frames
-        self.pending = make(self.snap, self.scale, self.verb)
+        self.pending = make(self.snap, self.scale, self.verbs.get(self.snap.get("provider"), "Thinking"))
         self._rebuild_card()
 
     def _tick(self):
@@ -541,17 +591,3 @@ class Widget:
 
     def run(self):
         self.root.mainloop()
-
-
-if __name__ == "__main__":
-    if "--preview" in sys.argv:
-        from datetime import datetime
-        s = dict(meter_snapshot(TOKEN_BUDGET), pct=0.25, week_pct=0.61, source="real",
-                 reset_at=datetime.now().astimezone())
-        s = meter_snapshot(TOKEN_BUDGET)
-        a, b, c = dock_frames(s, 1.5, "Noodling"), float_frames(s, 1.5, "Noodling"), card_frames(s, 1.5, "Noodling")
-        sheet = Image.new("RGB", (b[0].width + c[0].width + 30, max(a[0].height + b[0].height + 30, c[0].height + 20)), (40, 48, 60))
-        sheet.paste(a[4], (10, 10)); sheet.paste(b[4], (10, a[0].height + 20)); sheet.paste(c[4], (b[0].width + 20, 10))
-        sheet.save("widget_preview.png")
-    else:
-        Widget().run()

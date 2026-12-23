@@ -1,13 +1,14 @@
-"""Claude Meter — one app for everything (replaces running meter.py, widget.py and tray.py separately).
+"""AI usage meter: one app for everything.
 
   pythonw app.py
 
-  Tray icon     walking Clawd ⇄ usage ring; hover for details; right-click for the menu
-  Widget        docked on the taskbar, floating, or hidden            (Ctrl+Alt+W)
-  Keyboard      keeps the RK N99 screen updated while the cable is in   (Ctrl+Alt+C shows it)
-  Alerts        Windows notification at 75% / 90% and when the session resets
+  Switch        Claude <-> OpenAI on the widget, the card or the tray menu     (Ctrl+Alt+S)
+  Tray icon     the selected AI's mascot, alternating with a usage ring; right-click for the menu
+  Widget        docked on the taskbar, floating, or hidden                     (Ctrl+Alt+W)
+  Keyboard      keeps the RK N99 screen on the selected AI while the cable is in   (Ctrl+Alt+C shows it)
+  Alerts        Windows notification at 75% / 90% and when a session resets, for every AI
 
-Usage is read once a minute and shared by all three.
+Every AI is read once a minute, so switching is instant.
 """
 import json
 import sys
@@ -20,17 +21,20 @@ from pathlib import Path
 import hid
 import pystray
 
-from config import ALERT_LEVELS, HOTKEY, TOKEN_BUDGET, UPDATE_EVERY
+import providers
+from battery import battery_percent
+from config import ALERT_LEVELS, HOTKEY, SWITCH_HOTKEY, UPDATE_EVERY
 from hotkey import listen
-from render import CLAY, FRAME_DELAY, FRAMES, TZ, _accent, render_frames, status_note
+from providers import claude
+from render import FRAME_DELAY, FRAMES, TZ, _accent, render_frames, status_note
 from rk_screen import PID, VID, ScreenError, show, upload_frames
-from tray import _clawd_icon, _pct_icon
-from usage import meter_snapshot
-from usage_api import reset_state, sign_in
+from tray import _mascot_icon, _pct_icon
 from widget import Widget
 
 DATA_EVERY = 60
 CABLE_POLL = 15
+SWITCH_SETTLE = 4    # after a switch, wait this long before the ~80 s keyboard upload, in case you flip back
+TITLE = "AI Meter"
 LOGIN_WARN_DAYS = 3  # heads-up this many days before Claude's 30-day login runs out
 
 
@@ -40,19 +44,56 @@ def log(*a):
 
 class App:
     def __init__(self):
-        self.snap = None
+        self.providers = providers.enabled()
+        self.snaps = {}                        # provider id -> latest snapshot
+        self.fetching = threading.Lock()
         self.lock = threading.Lock()
         self.kb_sync = True
         self.kb_connected = False
-        self._alerted = set()
-        self._last_reset = None
+        self.kb_wake = threading.Event()       # set to make the keyboard loop look right away
+        self.switched_at = 0.0
+        self._force_kb = False
+        self._alerted, self._session = {}, {}
         self._told_login = False
         self._warned_day = None
         self._signing_in = False
 
-        self.widget = Widget(provider=lambda: self.snap, on_sign_in=self._sign_in)
+        self.widget = Widget(provider=lambda: self.snap if self.snaps else None, on_sign_in=self._sign_in, on_switch=self._switch)
         self.root = self.widget.root
-        self.tray = pystray.Icon("claude-meter", _clawd_icon(0, CLAY), "Claude Meter", menu=self._menu())
+        self.tray = pystray.Icon("claude-meter", _mascot_icon({"provider": self.active}, 0), TITLE, menu=self._menu())
+
+    # ---------- which AI ----------
+    @property
+    def active(self):
+        ids = [p.ID for p in self.providers]
+        pid = self.widget.state.get("provider")
+        return pid if pid in ids else ids[0]
+
+    @property
+    def snap(self):
+        """The selected AI's snapshot, plus what the switch needs to draw itself. None until first read."""
+        s = self.snaps.get(self.active)
+        if s is None:
+            return None
+        return dict(s, switch=[{"id": p.ID, "name": p.NAME, "pct": self.snaps[p.ID]["pct"]}
+                               for p in self.providers if p.ID in self.snaps])
+
+    def _switch(self, pid=None):
+        """Show another AI everywhere (pid=None: the next one)."""
+        ids = [p.ID for p in self.providers]
+        pid = pid or ids[(ids.index(self.active) + 1) % len(ids)]
+        if pid == self.active or pid not in ids:
+            return
+        self.widget.state["provider"] = pid
+        self.switched_at = time.time()
+        self.root.after(0, self._after_switch)
+
+    def _after_switch(self):
+        self.widget._save()
+        self.widget._refresh_once()
+        self.tray.title = self._tooltip()
+        self.tray.update_menu()
+        self.kb_wake.set()
 
     # ---------- menu ----------
     def _menu(self):
@@ -62,13 +103,15 @@ class App:
         return pystray.Menu(
             pystray.MenuItem(lambda item: self._summary(), None, enabled=False),
             pystray.Menu.SEPARATOR,
+            *[self._ai_item(p) for p in self.providers],
+            pystray.Menu.SEPARATOR,
             pystray.MenuItem("Widget", pystray.Menu(
                 pystray.MenuItem("Docked on taskbar", set_mode("dock"), checked=mode("dock"), radio=True),
                 pystray.MenuItem("Floating", set_mode("float"), checked=mode("float"), radio=True),
                 pystray.MenuItem("Hidden", set_mode("hidden"), checked=mode("hidden"), radio=True),
             )),
             pystray.MenuItem("Show on keyboard", lambda: self._show_kb(), default=True),
-            pystray.MenuItem("Update keyboard now", lambda: setattr(self, "_force_kb", True)),
+            pystray.MenuItem("Update keyboard now", self._update_kb),
             pystray.MenuItem("Keep keyboard updated", lambda: setattr(self, "kb_sync", not self.kb_sync),
                              checked=lambda item: self.kb_sync),
             pystray.MenuItem("Refresh now", lambda: threading.Thread(target=self._fetch, daemon=True).start()),
@@ -78,11 +121,22 @@ class App:
             pystray.MenuItem("Quit", lambda: self.root.after(0, self._quit)),
         )
 
+    def _ai_item(self, p):   # pystray refuses callbacks with extra (even default) arguments, hence the closure
+        return pystray.MenuItem(lambda item: self._row(p), lambda icon, item: self._switch(p.ID),
+                                checked=lambda item: p.ID == self.active, radio=True)
+
+    def _row(self, p):
+        s = self.snaps.get(p.ID)
+        if not s:
+            return p.NAME
+        week = f"  \u00b7  week {round(s['week_pct'] * 100)}%" if s.get("week_pct") is not None else ""
+        return f"{p.NAME}   {round(s['pct'] * 100)}%{week}"
+
     def _summary(self):
         s = self.snap
         if not s:
             return "Loading…"
-        t = f"Session {round(s['pct'] * 100)}%"
+        t = f"{s['name']} session {round(s['pct'] * 100)}%"
         note = status_note(s)
         if note:
             t += f" ({note[0]})"
@@ -102,23 +156,25 @@ class App:
 
     # ---------- data ----------
     def _fetch(self):
-        try:
-            s = meter_snapshot(TOKEN_BUDGET)
-        except Exception:
-            traceback.print_exc()
-            return
-        self.snap = s
-        try:
-            self.root.after(0, self.widget._refresh_once)
-        except RuntimeError:
-            pass
-        self.tray.title = self._tooltip()
-        self.tray.update_menu()
-        self._alerts(s)
-        self._login_notices(s)
+        with self.fetching:
+            battery = battery_percent()
+            for p in self.providers:             # one AI failing never blocks the others
+                try:
+                    self.snaps[p.ID] = dict(p.snapshot(), battery=battery)
+                    self._alerts(self.snaps[p.ID])
+                except Exception:
+                    traceback.print_exc()
+            try:
+                self.root.after(0, self.widget._refresh_once)
+            except RuntimeError:
+                pass
+            self.tray.title = self._tooltip()
+            self.tray.update_menu()
+            if "claude" in self.snaps:
+                self._login_notices(self.snaps["claude"])
 
     def _needs_login(self):
-        return bool(self.snap) and self.snap.get("api_status") == "needs_login"
+        return self.snaps.get("claude", {}).get("api_status") == "needs_login"
 
     def _login_notices(self, s):
         """Notify only for a real sign-in need (never for a routine token renewal), plus a heads-up before the 30-day login ends."""
@@ -126,8 +182,8 @@ class App:
         if st == "needs_login":
             if not self._told_login:
                 self._told_login = True
-                self.tray.notify("Claude needs you to sign in again. Click the widget, or right-click the tray icon "
-                                 "and choose Sign in to Claude.", "Claude Meter")
+                self.tray.notify("Claude needs you to sign in again. Right-click the tray icon and choose "
+                                 "Sign in to Claude.", TITLE)
         elif st == "ok":
             self._told_login = False
         le = s.get("login_expires_at")
@@ -137,7 +193,7 @@ class App:
                 self._warned_day = date.today()
                 left = f"{max(1, round(days))} day(s)" if days >= 1 else f"{max(1, int(days * 24))} hour(s)"
                 self.tray.notify(f"Your Claude login runs out in about {left}. Sign in again from the tray menu "
-                                 "to avoid a gap in the meter.", "Claude Meter")
+                                 "to avoid a gap in the meter.", TITLE)
 
     def _sign_in(self, *_):
         """Open Claude Code's own browser sign-in, wait for it, then refresh. We never see the credentials."""
@@ -147,18 +203,18 @@ class App:
 
         def go():
             try:
-                proc = sign_in()
+                proc = claude.sign_in()
                 if proc is None:
                     self.tray.notify("Couldn't find the Claude Code command. Install Claude Code, or run /login inside it.",
-                                     "Claude Meter")
+                                     TITLE)
                     return
-                self.tray.notify("Finish signing in in the browser window that just opened.", "Claude Meter")
+                self.tray.notify("Finish signing in in the browser window that just opened.", TITLE)
                 proc.wait()
-                reset_state()
+                claude.after_sign_in()
                 self._fetch()
-                live = (self.snap or {}).get("api_status") == "ok"
+                live = self.snaps.get("claude", {}).get("api_status") == "ok"
                 self.tray.notify("Signed in. The meter is live again." if live else "Sign-in finished. Checking your usage\u2026",
-                                 "Claude Meter")
+                                 TITLE)
             except Exception as e:
                 log("sign-in failed:", e)
             finally:
@@ -171,19 +227,20 @@ class App:
             time.sleep(DATA_EVERY)
 
     def _alerts(self, s):
-        pct = s["pct"]
-        reset = s.get("reset_at")
-        if reset != self._last_reset and self._last_reset is not None and pct < 0.05:
-            self.tray.notify("Your Claude session has reset. Fresh limit.", "Claude Meter")
-            self._alerted.clear()
-        self._last_reset = reset
-        for lvl in ALERT_LEVELS:
-            if pct >= lvl and lvl not in self._alerted:
-                self._alerted.add(lvl)
-                tail = " (estimated)" if s.get("source") == "estimate" else ""
-                self.tray.notify(f"Claude session at {round(pct * 100)}%{tail}.", "Claude Meter")
-        if pct < min(ALERT_LEVELS):
-            self._alerted.clear()
+        """Per AI: once per level per session, and once when a session that was in use has reset."""
+        pid, name, pct, reset = s["provider"], s["name"], s["pct"], s.get("reset_at")
+        now = datetime.now(timezone.utc)
+        told, (old_pct, old_reset) = self._alerted.setdefault(pid, set()), self._session.get(pid, (0.0, None))
+        if old_reset and old_reset <= now:
+            if old_pct >= 0.05:
+                self.tray.notify(f"Your {name} session has reset. Fresh limit.", TITLE)
+            told.clear()
+        self._session[pid] = (pct, reset)
+        due = [lvl for lvl in ALERT_LEVELS if pct >= lvl and lvl not in told]
+        if due:                                 # jumping past both levels at once is still one notification
+            told.update(due)
+            tail = " (estimated)" if s.get("source") == "estimate" else ""
+            self.tray.notify(f"{name} session at {round(pct * 100)}%{tail}.", TITLE)
 
     # ---------- tray animation ----------
     def _tray_loop(self):
@@ -191,10 +248,10 @@ class App:
         while True:
             try:
                 s = self.snap
-                color = _accent(s) if s else CLAY
+                color = _accent(s) if s else None
                 phase = step % 16
                 if phase < 8 or not s:
-                    self.tray.icon = _clawd_icon(phase % 4, color)
+                    self.tray.icon = _mascot_icon(s or {"provider": self.active}, step % FRAMES, color)
                 elif phase == 8:
                     self.tray.icon = _pct_icon(s["pct"], color)
             except Exception as e:  # a failed icon update must never stop the animation thread
@@ -215,8 +272,8 @@ class App:
         reset_at = s["reset_at"].strftime("%H:%M") if s.get("reset_at") else None
         week = int(s["week_pct"] * 20) if s.get("week_pct") is not None else None
         batt = s["battery"] // 25 if s.get("battery") is not None else None
-        asof = s["updated"].strftime("%H:%M") if s.get("stale") and s.get("updated") else None
-        return [int(s["pct"] * 20), str(_accent(s)), reset_at, week, batt, s.get("source"), asof,
+        asof = s["updated"].strftime("%d %H:%M") if s.get("stale") and s.get("updated") else None
+        return [s["provider"], int(s["pct"] * 20), str(_accent(s)), reset_at, week, batt, s.get("source"), asof,
                 s.get("api_status") == "needs_login"]
 
     KB_STATE = Path(__file__).with_name("kb_state.json")
@@ -237,7 +294,6 @@ class App:
         # The screen keeps its image while unplugged, so remember what's on it: a reconnect with
         # unchanged numbers just shows it (instant) instead of a ~80 s re-upload.
         last_fp, last_push = self._load_kb_fp(), 0.0
-        self._force_kb = False
         while True:
             try:
                 connected = self._cable()
@@ -255,7 +311,10 @@ class App:
                 s = self.snap
                 if connected and self.kb_sync and s:
                     fp = self._fp(s)
-                    due = fp != last_fp and (last_fp is None or time.time() - last_push >= UPDATE_EVERY)
+                    now = time.time()
+                    settled = now - self.switched_at >= SWITCH_SETTLE
+                    other_ai = last_fp is None or fp[0] != last_fp[0]   # you switched: don't wait for the 30 minutes
+                    due = settled and fp != last_fp and (other_ai or now - last_push >= UPDATE_EVERY)
                     if due or self._force_kb:
                         self._force_kb = False
                         try:
@@ -268,17 +327,24 @@ class App:
                             continue
                         last_fp, last_push = fp, time.time()
                         self._save_kb_fp(fp)
-                        log(f"keyboard updated: {round(s['pct'] * 100)}%")
+                        log(f"keyboard updated: {s['name']} {round(s['pct'] * 100)}%")
             except ScreenError as e:
                 log("keyboard:", e)
             except Exception:
                 traceback.print_exc()
-            time.sleep(CABLE_POLL)
+            self.kb_wake.wait(CABLE_POLL)
+            if self.kb_wake.is_set():
+                self.kb_wake.clear()
+                time.sleep(max(0.0, self.switched_at + SWITCH_SETTLE - time.time()))
+
+    def _update_kb(self):
+        self._force_kb = True
+        self.kb_wake.set()
 
     def _show_kb(self):
         def go():
             if not self.kb_connected:
-                self.tray.notify("Plug in the keyboard's USB cable to show the meter on it.", "Claude Meter")
+                self.tray.notify("Plug in the keyboard's USB cable to show the meter on it.", TITLE)
                 return
             try:
                 with self.lock:
@@ -295,6 +361,8 @@ class App:
     def run(self):
         if listen(HOTKEY, self._show_kb):
             log(f"hotkey {HOTKEY} -> show on keyboard")
+        if len(self.providers) > 1:
+            log(f"hotkey {SWITCH_HOTKEY} -> switch AI" if listen(SWITCH_HOTKEY, self._switch) else f"hotkey {SWITCH_HOTKEY} is taken")
         for target in (self._data_loop, self._tray_loop, self._keyboard_loop):
             threading.Thread(target=target, daemon=True).start()
         self.tray.run_detached()
