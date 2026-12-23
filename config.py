@@ -1,4 +1,4 @@
-"""Settings for Claude Usage Meter. Edit and restart the app."""
+"""Settings for AI Usage Meter. Edit and restart the app."""
 
 # Which AIs to show. "auto" = every one that is set up on this computer; or a list, e.g. ["claude", "openai"].
 # Claude is read by asking Claude Code (`/usage`: free, no model call). OpenAI is read from Codex's own local
