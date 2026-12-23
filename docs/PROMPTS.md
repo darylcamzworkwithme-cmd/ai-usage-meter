@@ -9,7 +9,7 @@ This project was built with [Claude Code](https://claude.com/claude-code). The p
 ## 1. Install and run it
 
 ```text
-Clone https://github.com/darylcamzworkwithme-cmd/claude-usage-meter into this folder,
+Clone https://github.com/darylcamzworkwithme-cmd/ai-usage-meter into this folder,
 install its requirements, and start app.py. Read README.md and SECURITY.md first and
 tell me where each number comes from before starting it. Then explain how to dock or float the widget and how to add it
 to Windows startup.
@@ -18,7 +18,7 @@ to Windows startup.
 ## 2. Customize the look
 
 ```text
-In this claude-usage-meter repo, change the desktop widget design: <describe it, e.g.
+In this ai-usage-meter repo, change the desktop widget design: <describe it, e.g.
 "lighter theme", "bigger percentage", "show the weekly limit in the pill">. Keep it
 minimal and readable at taskbar size. Render a preview image with
 `python widget.py --preview` and show it to me before restarting the app.
@@ -61,7 +61,7 @@ Then add support in a new module next to rk_screen.py and document it like PROTO
 ## 5. Troubleshoot
 
 ```text
-The claude-usage-meter app isn't working: <describe what you see>. Read app.log and
+The ai-usage-meter app isn't working: <describe what you see>. Read app.log and
 the relevant module, find the cause, and fix it. Don't change config.py defaults
 without asking me.
 ```
