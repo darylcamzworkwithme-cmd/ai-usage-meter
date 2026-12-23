@@ -211,6 +211,7 @@ class KeyboardUpload(unittest.TestCase):
         import rk_screen
         from PIL import Image
         dev = mock.Mock()
+        dev.write_frame.side_effect = lambda n, px, progress: progress(1, 1)
         dev.read_id.return_value = rk_screen.EXPECTED_ID
         with mock.patch.object(rk_screen, "N99Screen", return_value=dev), mock.patch.object(rk_screen.time, "sleep"):
             try:
@@ -222,7 +223,7 @@ class KeyboardUpload(unittest.TestCase):
     def test_switching_stops_an_outdated_upload_without_showing_it(self):
         answers = iter([False, False, True])
         dev = self.upload(lambda: next(answers))
-        self.assertEqual(dev.write_frame.call_count, 2)
+        self.assertEqual(dev.write_frame.call_count, 3)   # stopped inside the third frame
         self.assertNotIn(0, [c.kwargs.get("flag") for c in dev.set_gif_param.call_args_list])   # never committed
         self.assertTrue(dev.close.called)
 

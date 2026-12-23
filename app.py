@@ -33,7 +33,7 @@ from widget import Widget
 
 DATA_EVERY = 60
 CABLE_POLL = 15
-SWITCH_SETTLE = 1.5  # after a switch, wait this long before the keyboard upload, in case you flip back
+SWITCH_SETTLE = 0.4  # after a switch, wait this long before the keyboard upload, in case you flip back
 TITLE = "AI Meter"
 LOGIN_WARN_DAYS = 3  # heads-up this many days before Claude's 30-day login runs out
 

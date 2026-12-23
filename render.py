@@ -11,7 +11,7 @@ from themes import theme
 
 from datetime import datetime, timedelta, timezone
 
-from config import WIDTH, HEIGHT
+from config import HEIGHT, KEYBOARD_FRAMES, WIDTH
 
 from config import UTC_OFFSET_HOURS
 
@@ -35,10 +35,11 @@ SYMBOLS = F + "seguisym.ttf"
 
 FRAMES = 20                            # multiple of 10 (spinner steps) and 4 (mascot poses)
 FRAME_DELAY = 120                      # ms -> 2.4 s loop
-# The keyboard gets a shorter loop: upload time (and flash wear) grows with every frame, ~4 s each on the N99.
-KB_STEPS = (2, 7, 11, 15)              # spinner/shimmer steps to send; the mascot does its 4-pose walk
+# The keyboard gets a shorter loop: upload time (and flash wear) grows with every frame, ~4.3 s each on the N99.
+# These are the spinner/shimmer steps to send; the mascot's 4 poses are spread over them.
+KB_STEPS = {1: (8,), 2: (2, 15), 4: (2, 7, 11, 15)}[KEYBOARD_FRAMES]
 KB_FRAMES = len(KB_STEPS)
-KB_DELAY = 280
+KB_DELAY = 1120 // KB_FRAMES           # ms
 
 def _font(path, size):
     return ImageFont.truetype(path, int(size * SS))
@@ -202,7 +203,7 @@ def render_frames(s, steps=KB_STEPS):
     for n, i in enumerate(steps):
         img = base.copy()
         dd = ImageDraw.Draw(img)
-        draw_mascot(img, s, ox, oy, u, n)
+        draw_mascot(img, s, ox, oy, u, n * 4 // len(steps))
         _thinking(dd, cx, 125 * SS, verb, accent, i, FRAMES, theme(s)["spinner"])
         out.append(img.resize((WIDTH, HEIGHT), Image.LANCZOS))
     return out

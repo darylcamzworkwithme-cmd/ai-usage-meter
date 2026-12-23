@@ -114,7 +114,7 @@ def upload_image(img, delay=100, verbose=True):
 def upload_frames(frames, delay=100, verbose=True, cancel=None):
     """Upload up to 35 240x240 PIL images as an animated GIF (delay in ms per frame).
 
-    cancel: optional function checked between frames; when it returns True, raises Cancelled.
+    cancel: optional function checked after every page; when it returns True, raises Cancelled.
     """
     from render import to_rgb565
 
@@ -129,11 +129,11 @@ def upload_frames(frames, delay=100, verbose=True, cancel=None):
             raise ScreenError("no ack to SetGIFParam; nothing was written")
         time.sleep(0.12)
         for n, img in enumerate(frames):
-            if cancel and cancel():
-                raise Cancelled
-            prog = None
-            if verbose:
-                prog = lambda a, b, n=n: print(f"\r  frame {n + 1}/{len(frames)}  {a}/{b} pages", end="", flush=True)
+            def prog(a, b, n=n):
+                if cancel and cancel():
+                    raise Cancelled
+                if verbose:
+                    print(f"\r  frame {n + 1}/{len(frames)}  {a}/{b} pages", end="", flush=True)
             s.write_frame(n, to_rgb565(img), progress=prog)
         if verbose:
             print()

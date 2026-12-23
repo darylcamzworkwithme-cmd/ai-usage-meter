@@ -90,7 +90,7 @@ Add a module to `providers/` with `ID`, `NAME`, `available()` and `snapshot()`, 
 
 - The screen is a separate USB device. It can only be updated **over the USB cable**; Bluetooth and the 2.4 GHz dongle can't carry screen data. On wireless, the screen keeps showing the last meter.
 - Uploading replaces the screen's **custom GIF slot**. Back up your own GIF first; you can restore the factory animation with RK's official software.
-- Uploads write to the screen's flash memory, so the app uploads at most every 30 minutes, and only when something visible changes. Switching AI is the exception: it uploads once, a few seconds after you switch (about 17 seconds with a loading screen).
+- Uploads write to the screen's flash memory, so the app uploads at most every 30 minutes, and only when something visible changes. Switching AI is the exception: it uploads once, right after you switch (about 9 seconds with a loading screen; see `KEYBOARD_FRAMES` in `config.py`).
 - **Use at your own risk.** The protocol was reverse-engineered for interoperability; see [docs/PROTOCOL.md](docs/PROTOCOL.md). Other RK models aren't tested.
 
 ## Files

@@ -18,8 +18,11 @@ KEYBOARD_NAME = "RK N99"
 # RK N99 screen (from RK's config for the N99: 240x240, 512-byte pages).
 WIDTH, HEIGHT = 240, 240
 
-# At most one keyboard-screen upload per this many seconds (uploads show a loading screen ~80 s).
+# At most one keyboard-screen upload per this many seconds (uploads show the keyboard's loading screen).
 UPDATE_EVERY = 1800
+# Animation frames on the keyboard screen: 1 = still picture (fastest), 2 = simple movement, 4 = smoother.
+# Each frame adds about 4 seconds of loading.
+KEYBOARD_FRAMES = 2
 
 # Global hotkeys (modifiers: ctrl, alt, shift, win).
 HOTKEY = "ctrl+alt+c"          # show the meter on the keyboard screen
