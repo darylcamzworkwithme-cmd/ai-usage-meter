@@ -86,6 +86,7 @@ class App:
             return
         self.widget.state["provider"] = pid
         self.switched_at = time.time()
+        log("switched to", pid)
         self.root.after(0, self._after_switch)
 
     def _after_switch(self):
@@ -317,6 +318,10 @@ class App:
                     due = settled and fp != last_fp and (other_ai or now - last_push >= UPDATE_EVERY)
                     if due or self._force_kb:
                         self._force_kb = False
+                        log(f"keyboard: sending {s['name']}")
+                        if other_ai and self.switched_at:   # the desktop flips at once, the keyboard can't: say so
+                            self.tray.notify(f"Sending {s['name']} to your keyboard. It shows \"loading\" for about "
+                                             "90 seconds, then changes.", TITLE)
                         try:
                             with self.lock:
                                 upload_frames(render_frames(s), delay=FRAME_DELAY, verbose=False)
