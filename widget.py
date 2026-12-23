@@ -17,6 +17,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont, ImageTk
 
 import render as R
+from evolve import evolve
 from themes import THEMES, theme
 
 STATE = Path(__file__).with_name("widget_state.json")
@@ -28,6 +29,7 @@ DOCK_SIZE = (244, 38)
 DOCK_SWITCH = (204, 11, 232, 27)    # x0, y0, x1, y1 of the slide switch on the docked pill
 FLOAT_SWITCH = (204, 12, 314, 32)   # segmented switch on the floating pill
 CARD_SWITCH = (14, 12, 286, 38)     # segmented switch on the card
+MASCOT = {"dock": (9, 5, 47, 34), "float": (9, 13, 83, 81), "card": (14, 43, 47, 69)}   # where the switch animation plays
 
 
 def _dpi_aware():
@@ -324,10 +326,13 @@ def card_frames(s, scale, verb):
 
 # ---------- window ----------
 class Widget:
-    def __init__(self, provider, on_sign_in, on_switch):
-        """provider: returns the selected AI's latest snapshot. on_switch(id): the user picked another AI."""
+    def __init__(self, provider, on_sign_in, on_switch, evolution=lambda: None):
+        """provider: returns the selected AI's latest snapshot. on_switch(id): the user picked another AI.
+        evolution: how far the switch animation is (0..1), or None."""
         _dpi_aware()
-        self.provider = provider
+        self.provider, self.evolution = provider, evolution
+        self.pics, self.old = {}, {}     # surface -> (AI, plain frames) now shown / shown before the switch
+        self.evolving, self.mix, self.pill = False, {}, None
         self._sign_in, self.on_switch = on_sign_in, on_switch
         self.root = tk.Tk()
         self.scale = self.root.winfo_fpixels("1i") / 96
@@ -496,7 +501,7 @@ class Widget:
     def _rebuild_card(self):
         if self.card is None or self.snap is None:
             return
-        self.card_pending = card_frames(self.snap, self.scale, self.verbs.get(self.snap.get("provider"), "Thinking"))
+        self.card_pending = ("card", self.snap.get("provider"), card_frames(self.snap, self.scale, self._word()))
 
     def _place_card(self, w, h):
         wx, wy = self.root.winfo_x(), self.root.winfo_y()
@@ -557,27 +562,58 @@ class Widget:
         except Exception as e:
             print("refresh failed:", e, flush=True)
 
+    def _word(self):
+        if self.evolution() is not None:
+            return "Evolving"
+        return self.verbs.get(self.snap.get("provider"), "Thinking")
+
+    def _load(self, pending):
+        """New frames arrived: keep the other AI's last ones, for the switch animation to start from."""
+        surface, pid, frames = pending
+        before = self.pics.get(surface)
+        if before and before[0] != pid:
+            self.old[surface] = before
+        self.pics[surface] = (pid, frames)
+        return [ImageTk.PhotoImage(f) for f in frames]
+
+    def _picture(self, surface, ready, t):
+        """The image to show this tick: a ready frame, or a mix of both mascots while switching."""
+        n = self.i % len(ready)
+        old, now = self.old.get(surface), self.pics[surface]
+        if t is None or not old or old[0] == now[0]:
+            return ready[n]
+        box = tuple(round(v * self.scale) for v in MASCOT[surface])
+        self.mix[surface] = ImageTk.PhotoImage(evolve(old[1][n], now[1][n], box, t, self.i,
+                                                      (_color(old[0]), _color(now[0])), PANEL))
+        return self.mix[surface]                              # kept in self.mix: Tk doesn't hold a reference
+
     def _rebuild_frames(self):
         if self.snap is None:
             return
         make = dock_frames if self.state["mode"] == "dock" else float_frames
-        self.pending = make(self.snap, self.scale, self.verbs.get(self.snap.get("provider"), "Thinking"))
+        self.pending = (self.state["mode"], self.snap.get("provider"), make(self.snap, self.scale, self._word()))
         self._rebuild_card()
 
     def _tick(self):
+        t = self.evolution()
+        if self.evolving and t is None:
+            self.old.clear()
+            self._refresh_once()                              # back to the usual words
+        self.evolving = t is not None
         if self.pending is not None:
-            self.frames, self.pending = [ImageTk.PhotoImage(f) for f in self.pending], None
+            pending, self.pending = self.pending, None
+            self.pill, self.frames = pending[0], self._load(pending)
         if self.frames:
-            self.label.configure(image=self.frames[self.i % len(self.frames)])
+            self.label.configure(image=self._picture(self.pill, self.frames, t))
             self.i += 1
         if self.card is not None:
             if self.card_pending is not None:
-                self.card_frames = [ImageTk.PhotoImage(f) for f in self.card_pending]
-                self.card_pending = None
+                pending, self.card_pending = self.card_pending, None
+                self.card_frames = self._load(pending)
                 f0 = self.card_frames[0]
                 self._place_card(f0.width(), f0.height())
             if self.card_frames:
-                self.card_label.configure(image=self.card_frames[self.i % len(self.card_frames)])
+                self.card_label.configure(image=self._picture("card", self.card_frames, t))
         self.root.after(R.FRAME_DELAY, self._tick)
 
     def _show_on_keyboard(self):

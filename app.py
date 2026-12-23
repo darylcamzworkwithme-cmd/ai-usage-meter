@@ -33,6 +33,7 @@ from widget import Widget
 
 DATA_EVERY = 60
 CABLE_POLL = 15
+EVOLVE_MIN, EVOLVE_MAX = 1.8, 30   # seconds the mascot takes to change; give up waiting for the keyboard after
 SWITCH_SETTLE = 0.4  # after a switch, wait this long before the keyboard upload, in case you flip back
 TITLE = "AI Meter"
 LOGIN_WARN_DAYS = 3  # heads-up this many days before Claude's 30-day login runs out
@@ -52,13 +53,15 @@ class App:
         self.kb_connected = False
         self.kb_wake = threading.Event()       # set to make the keyboard loop look right away
         self.switched_at = 0.0
+        self.kb_done, self.kb_shows = 0.0, None    # upload progress (0..1); the AI now on the keyboard screen
         self._force_kb = False
         self._alerted, self._session = {}, {}
         self._told_login = False
         self._warned_day = None
         self._signing_in = False
 
-        self.widget = Widget(provider=lambda: self.snap if self.snaps else None, on_sign_in=self._sign_in, on_switch=self._switch)
+        self.widget = Widget(provider=lambda: self.snap if self.snaps else None, on_sign_in=self._sign_in, on_switch=self._switch,
+                             evolution=self._evolution)
         self.root = self.widget.root
         self.tray = pystray.Icon("claude-meter", _mascot_icon({"provider": self.active}, 0), TITLE, menu=self._menu())
 
@@ -86,9 +89,21 @@ class App:
         if pid == self.active or pid not in ids:
             return
         self.widget.state["provider"] = pid
-        self.switched_at = time.time()
+        self.kb_done, self.switched_at = 0.0, time.time()
         log("switched to", pid, "(shortcut)" if by_key else "(click)")
         self.root.after(0, self._after_switch)
+
+    def _evolution(self):
+        """How far the mascot has turned into the new AI's (0..1), or None when it isn't changing.
+
+        Follows the real keyboard upload when there is one, otherwise it's a short effect."""
+        dt = time.time() - self.switched_at
+        if dt > EVOLVE_MAX:
+            return None
+        t = dt / EVOLVE_MIN
+        if self.kb_connected and self.kb_sync and self.kb_shows != self.active:
+            t = min(t, self.kb_done, 0.99)
+        return t if t < 1 else None
 
     def _after_switch(self):
         self.widget._save()
@@ -296,6 +311,7 @@ class App:
         # The screen keeps its image while unplugged, so remember what's on it: a reconnect with
         # unchanged numbers just shows it (instant) instead of a re-upload.
         last_fp, last_push = self._load_kb_fp(), 0.0
+        self.kb_shows = last_fp[0] if last_fp else None
         while True:
             try:
                 connected = self._cable()
@@ -320,18 +336,20 @@ class App:
                     if due or self._force_kb:
                         self._force_kb = False
                         log(f"keyboard: sending {s['name']}")
+                        self.kb_done, self.kb_shows = 0.0, None
                         last_fp = None                      # until it finishes, the screen holds nothing usable
                         self._save_kb_fp(None)
                         started = time.time()
                         try:
                             with self.lock:
                                 upload_frames(render_frames(s), delay=KB_DELAY, verbose=False,
-                                              cancel=lambda: self.active != s["provider"])
+                                              cancel=lambda: self.active != s["provider"],
+                                              progress=lambda f: setattr(self, "kb_done", f))
                         except OSError:
                             log("keyboard: upload interrupted (cable removed?); will retry")
                             time.sleep(CABLE_POLL)
                             continue
-                        last_fp, last_push = fp, time.time()
+                        last_fp, last_push, self.kb_shows = fp, time.time(), s["provider"]
                         self._save_kb_fp(fp)
                         log(f"keyboard updated: {s['name']} {round(s['pct'] * 100)}% ({time.time() - started:.0f} s)")
             except Cancelled:

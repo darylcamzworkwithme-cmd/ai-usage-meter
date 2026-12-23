@@ -17,7 +17,7 @@ A tiny, animated usage meter for **Claude Code** and **OpenAI Codex** on Windows
 
 ## Features
 
-- **One switch, two AIs**: click the switch on the pill or card, pick a row in the tray menu, or press `Ctrl+Alt+S`. The widget, card, tray icon and keyboard screen all follow.
+- **One switch, two AIs**: click the switch on the pill or card, pick a row in the tray menu, or press `Ctrl+Alt+S`. The widget, card, tray icon and keyboard screen all follow, and on the widget one mascot evolves into the other while the keyboard updates.
 - **Desktop widget**: a slim pill docked on the taskbar or floating anywhere. Click it to open a `/usage`-style card with every plan limit, reset times, today's tokens, and a 5-hour activity graph. Works with multiple monitors.
 - **Tray icon**: a walking mascot that alternates with your usage %. Hover for details; right-click for the menu.
 - **Keyboard screen**: a meter on your keyboard's built-in display (animated mascot, thinking spinner, usage ring, keyboard battery). Currently the RK N99's round knob screen; see compatibility below.
@@ -104,6 +104,7 @@ Add a module to `providers/` with `ID`, `NAME`, `available()` and `snapshot()`, 
 | `tools/detect.py` | Read-only: lists connected RK keyboards and whether they're supported |
 | `providers/` | One module per AI: `claude.py`, `codex.py` |
 | `themes.py` | Colours, mascots and wording per AI |
+| `evolve.py` | The mascot animation when you switch AI |
 | `codex_app.py` | Finds your installed Codex app and loads its mascot from there (nothing is copied or bundled) |
 | `usage.py` / `statusline.py` | Local Claude Code logs and the status line source |
 | `tests/` | `python -m unittest discover tests`; `preview.py` draws every screen into one picture |

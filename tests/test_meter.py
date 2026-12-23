@@ -233,6 +233,37 @@ class KeyboardUpload(unittest.TestCase):
         self.assertEqual(dev.set_gif_param.call_args.kwargs["flag"], 0)
 
 
+class Evolution(unittest.TestCase):
+    def app(self, ago, **kw):
+        a = app.App.__new__(app.App)
+        a.providers, a.widget = [claude, codex], mock.Mock(state={"provider": "openai"})
+        a.switched_at = time.time() - ago
+        a.kb_connected, a.kb_sync, a.kb_shows, a.kb_done = True, True, None, 0.5
+        for k, v in kw.items():
+            setattr(a, k, v)
+        return a._evolution()
+
+    def test_follows_the_upload_and_ends_when_it_is_done(self):
+        self.assertEqual(self.app(5), 0.5)
+        self.assertEqual(self.app(9, kb_done=1.0), 0.99)            # sent, but not confirmed yet
+        self.assertIsNone(self.app(9, kb_shows="openai"))
+
+    def test_is_short_without_a_keyboard_and_never_gets_stuck(self):
+        self.assertAlmostEqual(self.app(0.9, kb_connected=False), 0.5, delta=.05)
+        self.assertIsNone(self.app(3, kb_connected=False))
+        self.assertIsNone(self.app(60))                             # upload hung
+
+    def test_starts_as_the_old_picture_and_ends_as_the_new_one(self):
+        from PIL import Image
+        from evolve import evolve
+        a, b, bg = Image.new("RGB", (80, 60), "red"), Image.new("RGB", (80, 60), "blue"), (0, 0, 0)
+        mix = lambda t: evolve(a, b, (10, 10, 50, 50), t, 1, ((255, 0, 0), (0, 0, 255)), bg)
+        count = lambda im, c: sum(p == c for p in im.crop((10, 10, 50, 50)).getdata())
+        self.assertGreater(count(mix(0), (255, 0, 0)), 1500)
+        self.assertGreater(count(mix(1), (0, 0, 255)), 1500)
+        self.assertEqual(mix(.5).getpixel((70, 30)), (0, 0, 255))   # outside the mascot: always the new picture
+
+
 class Common(unittest.TestCase):
     def test_clamps(self):
         s = common.build("x", "X", [{"label": "a", "kind": "session", "percent": 130, "resets_at": None}], time.time())

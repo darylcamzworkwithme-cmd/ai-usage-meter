@@ -111,10 +111,11 @@ def upload_image(img, delay=100, verbose=True):
     upload_frames([img], delay=delay, verbose=verbose)
 
 
-def upload_frames(frames, delay=100, verbose=True, cancel=None):
+def upload_frames(frames, delay=100, verbose=True, cancel=None, progress=None):
     """Upload up to 35 240x240 PIL images as an animated GIF (delay in ms per frame).
 
     cancel: optional function checked after every page; when it returns True, raises Cancelled.
+    progress: optional function told how much is done (0..1).
     """
     from render import to_rgb565
 
@@ -132,6 +133,8 @@ def upload_frames(frames, delay=100, verbose=True, cancel=None):
             def prog(a, b, n=n):
                 if cancel and cancel():
                     raise Cancelled
+                if progress:
+                    progress((n + a / b) / len(frames))
                 if verbose:
                     print(f"\r  frame {n + 1}/{len(frames)}  {a}/{b} pages", end="", flush=True)
             s.write_frame(n, to_rgb565(img), progress=prog)
